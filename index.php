@@ -80,32 +80,32 @@ $catalogStmt = $db->query("
 ");
 $catalogList = $catalogStmt->fetchAll();
 
-// Metadata sektor, keunggulan & nama file gambar 5 Koperasi Primer
+// Metadata sektor, keunggulan & nama file gambar (.jpg) 5 Koperasi Primer
 $primerSpotlightMeta = [
     'PRM-GRT-01' => [
         'sector'   => 'Hortikultura Kentang & Olahan Keripik Kentang',
         'strength' => 'Kapasitas Panen 6 Ton/Hari & Keripik Mustofa',
-        'image'    => 'primer-1.png',
+        'image'    => 'primer-1.jpg',
     ],
     'PRM-GRT-02' => [
         'sector'   => 'Agribisnis Kentang Industri & Pembibitan Bersertifikat',
         'strength' => 'Benih Bersertifikat Penangkar & Pasokan 50 Ton/3 Bulan',
-        'image'    => 'primer-2.png',
+        'image'    => 'primer-2.jpg',
     ],
     'PRM-GRT-03' => [
         'sector'   => 'Penggemukan Domba Garut & Hilirisasi Pangan ODOGARR',
         'strength' => 'Domba Pedaging & Olahan Retort Pouch/Kaleng Tahan 2 Tahun',
-        'image'    => 'primer-3.png',
+        'image'    => 'primer-3.jpg',
     ],
     'PRM-GRT-04' => [
         'sector'   => 'Peternakan Domba Garut, Silase Pakan & Pupuk Organik',
         'strength' => 'Ternak Ber-SKKH/SKLB, Silase Fermentasi & Pupuk Teh Kohe',
-        'image'    => 'primer-4.png',
+        'image'    => 'primer-4.jpg',
     ],
     'PRM-GRT-05' => [
         'sector'   => 'Kentang Sayur/Industri Premium, Drakent & Potapia Food',
         'strength' => 'Suplai 50 Ton/Bulan + Olahan Halal, PIRT & BPOM',
-        'image'    => 'primer-5.png',
+        'image'    => 'primer-5.jpg',
     ],
 ];
 
@@ -131,27 +131,25 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     :root {
-      /* Dark Atmospheric Agro-Tech Palette (Sesuai Referensi kopsera.jpg) */
       --bg-void: #0a100c;
       --bg-deep: #0f1712;
       --bg-surface: #141f18;
-      --bg-card: rgba(22, 34, 26, 0.78);
+      --bg-card: rgba(22, 34, 26, 0.82);
       --bg-card-solid: #16221a;
       --bg-glass: rgba(255, 255, 255, 0.06);
 
-      --border-subtle: rgba(255, 255, 255, 0.10);
-      --border-glow: rgba(163, 230, 53, 0.34);
+      --border-subtle: rgba(255, 255, 255, 0.11);
+      --border-glow: rgba(184, 220, 114, 0.38);
 
       --text-primary: #f6f8f5;
-      --text-secondary: #c4cfc6;
-      --text-muted: #8a998d;
+      --text-secondary: #c7d2c9;
+      --text-muted: #8e9d91;
 
       --lime-primary: #b8dc72;
       --lime-bright: #ccf085;
       --lime-dark: #132012;
       --emerald-accent: #4ade80;
       --amber-sun: #f5b942;
-      --amber-glow: rgba(245, 185, 66, 0.24);
 
       --radius-sm: 12px;
       --radius-md: 18px;
@@ -160,7 +158,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
 
       --shadow-sm: 0 10px 28px rgba(0, 0, 0, 0.32);
       --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
-      --transition: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      --transition: 200ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     *,
@@ -224,11 +222,11 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     /* ========================================================================
-       CINEMATIC HERO STAGE (REPLIKA KOMPOSISI REFERENSI)
+       HERO STAGE
        ======================================================================== */
     .hero-stage {
       position: relative;
-      min-height: 92vh;
+      min-height: 90vh;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -236,13 +234,12 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       background-image:
         radial-gradient(circle at 74% 38%, rgba(245, 185, 66, 0.34) 0%, rgba(217, 119, 6, 0.14) 32%, transparent 62%),
         linear-gradient(180deg, rgba(10, 17, 12, 0.82) 0%, rgba(13, 22, 16, 0.38) 44%, rgba(10, 16, 12, 0.88) 92%, #0a100c 100%),
-        url('<?= e(BASE_URL . '/assets/img/herobg1.png') ?>');
+        url('<?= e(BASE_URL . '/assets/img/herobg1.jpg') ?>');
       background-size: cover;
       background-position: center 42%;
       overflow: hidden;
     }
 
-    /* Subtle atmospheric light beam */
     .hero-stage::before {
       content: '';
       position: absolute;
@@ -251,7 +248,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       pointer-events: none;
     }
 
-    /* Floating Top Navigation inside Hero */
     .hero-nav {
       position: relative;
       z-index: 30;
@@ -306,7 +302,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       gap: 1.25rem;
       font-size: 0.8rem;
       font-weight: 600;
-      color: rgba(246, 248, 245, 0.82);
+      color: rgba(246, 248, 245, 0.84);
     }
 
     .quick-anchors a:hover {
@@ -416,11 +412,10 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       border-color: var(--lime-primary);
     }
 
-    /* Hero Main Body */
     .hero-body {
       position: relative;
       z-index: 15;
-      padding: 1rem 0 4.5rem 0;
+      padding: 0.75rem 0 4.25rem 0;
     }
 
     .hero-kicker {
@@ -433,7 +428,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       padding-left: 0.25rem;
     }
 
-    /* Giant Display Wordmark "KOPSERA" (Seperti "AGRINOVA" di Referensi) */
     .giant-wordmark-wrap {
       position: relative;
       user-select: none;
@@ -460,7 +454,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       align-items: center;
     }
 
-    /* Asymmetric Overlay Columns Below Giant Wordmark */
     .hero-overlay-grid {
       display: grid;
       grid-template-columns: 1.15fr 0.85fr;
@@ -497,7 +490,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       margin-bottom: 1.65rem;
     }
 
-    /* Trusted Badge Strip (Seperti "Trusted by 10K+ Farmers" di Referensi) */
     .trust-avatars-row {
       display: inline-flex;
       align-items: center;
@@ -545,13 +537,12 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       font-size: 0.84rem;
     }
 
-    /* Hero Right Column: Handwritten Script + Vertical Badges + Story Trigger */
     .hero-right-panel {
       display: flex;
       flex-direction: column;
       align-items: flex-end;
       justify-content: space-between;
-      gap: 1.75rem;
+      gap: 1.65rem;
       text-align: right;
     }
 
@@ -569,7 +560,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     .vertical-highlights {
       display: flex;
       flex-direction: column;
-      gap: 0.7rem;
+      gap: 0.65rem;
       align-items: flex-end;
     }
 
@@ -631,7 +622,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       justify-content: center;
     }
 
-    /* Curved Arch Notch Divider at Bottom of Hero (Seperti Referensi) */
+    /* Curved Arch Notch Divider */
     .hero-arch-divider {
       position: relative;
       z-index: 20;
@@ -642,12 +633,12 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     .arch-cap {
-      width: 150px;
+      width: 156px;
       height: 54px;
       background: var(--bg-void);
       border-top-left-radius: 90px;
       border-top-right-radius: 90px;
-      border-top: 1px solid rgba(184, 220, 114, 0.25);
+      border-top: 1px solid rgba(184, 220, 114, 0.28);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -673,22 +664,80 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     /* ========================================================================
-       SECTION 2: BENTO 4-PILLAR IMPACT SHOWCASE (REPLIKA BAGIAN BAWAH REFERENSI)
+       SECTION 2: 4 PILAR EKOSISTEM (PROPORSIONAL & TIDAK TERJEPIT)
        ======================================================================== */
     .impact-section {
       position: relative;
-      padding: 1.5rem 0 4.5rem 0;
+      padding: 1.75rem 0 4rem 0;
       background:
-        radial-gradient(circle at 50% 88%, rgba(132, 204, 22, 0.18) 0%, rgba(22, 34, 26, 0.1) 42%, transparent 72%),
+        radial-gradient(circle at 50% 18%, rgba(132, 204, 22, 0.14) 0%, transparent 55%),
         var(--bg-void);
       border-bottom: 1px solid var(--border-subtle);
-      overflow: hidden;
     }
 
-    .impact-bento-grid {
+    .impact-header-row {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto 2.25rem auto;
+    }
+
+    .sprout-emblem {
+      position: relative;
+      width: 68px;
+      height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1rem;
+    }
+
+    .sprout-emblem::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1px solid rgba(184, 220, 114, 0.28);
+      background: radial-gradient(circle, rgba(163, 230, 53, 0.16) 0%, transparent 72%);
+    }
+
+    .sprout-core-mini {
+      position: relative;
+      z-index: 2;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #273c22 0%, #162414 100%);
+      border: 1.5px solid var(--lime-primary);
+      box-shadow: 0 0 22px rgba(184, 220, 114, 0.35);
+      color: var(--lime-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .impact-header-row h2 {
+      font-size: clamp(1.45rem, 2.5vw, 2rem);
+      font-weight: 800;
+      line-height: 1.24;
+      color: #ffffff;
+      margin-bottom: 0.6rem;
+      letter-spacing: -0.02em;
+    }
+
+    .impact-header-row p {
+      font-size: 0.9rem;
+      color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    /* Grid 4 Kolom Lega (Masing-masing kartu mendapat lebar penuh & rapi) */
+    .pillars-four-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr) 1.35fr repeat(2, 1fr);
-      gap: 1.15rem;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1.25rem;
       align-items: stretch;
     }
 
@@ -696,8 +745,8 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       position: relative;
       border-radius: 22px;
       overflow: hidden;
-      min-height: 295px;
-      padding: 1.15rem;
+      min-height: 255px;
+      padding: 1.35rem;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -721,9 +770,9 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       inset: 0;
       background: linear-gradient(
         180deg,
-        rgba(10, 17, 12, 0.45) 0%,
-        rgba(10, 17, 12, 0.25) 42%,
-        rgba(10, 17, 12, 0.92) 100%
+        rgba(10, 17, 12, 0.48) 0%,
+        rgba(10, 17, 12, 0.32) 40%,
+        rgba(10, 17, 12, 0.94) 100%
       );
       z-index: 1;
     }
@@ -731,70 +780,53 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     .pillar-bg-1 {
       background-image:
         radial-gradient(circle at top right, rgba(245, 185, 66, 0.25), transparent 60%),
-        url('<?= e(BASE_URL . '/assets/img/pillar-1.png') ?>');
+        url('<?= e(BASE_URL . '/assets/img/pillar-1.jpg') ?>');
     }
 
     .pillar-bg-2 {
       background-image:
         radial-gradient(circle at top right, rgba(163, 230, 53, 0.25), transparent 60%),
-        url('<?= e(BASE_URL . '/assets/img/pillar-2.png') ?>');
+        url('<?= e(BASE_URL . '/assets/img/pillar-2.jpg') ?>');
     }
 
     .pillar-bg-3 {
       background-image:
         radial-gradient(circle at top right, rgba(56, 189, 248, 0.22), transparent 60%),
-        url('<?= e(BASE_URL . '/assets/img/pillar-3.png') ?>');
+        url('<?= e(BASE_URL . '/assets/img/pillar-3.jpg') ?>');
     }
 
     .pillar-bg-4 {
       background-image:
         radial-gradient(circle at top right, rgba(74, 222, 128, 0.25), transparent 60%),
-        url('<?= e(BASE_URL . '/assets/img/pillar-4.png') ?>');
+        url('<?= e(BASE_URL . '/assets/img/pillar-4.jpg') ?>');
     }
 
     .pillar-card-top {
       position: relative;
       z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
     }
 
     .pillar-chip {
-      display: inline-block;
-      padding: 0.28rem 0.7rem;
+      display: inline-flex;
+      align-items: center;
+      padding: 0.3rem 0.78rem;
       border-radius: var(--radius-pill);
-      background: rgba(15, 23, 18, 0.65);
+      background: rgba(15, 23, 18, 0.72);
       border: 1px solid rgba(255, 255, 255, 0.16);
       backdrop-filter: blur(8px);
-      font-size: 0.7rem;
+      font-size: 0.72rem;
       font-weight: 700;
       color: var(--lime-primary);
-    }
-
-    .pillar-card-bottom {
-      position: relative;
-      z-index: 2;
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 0.65rem;
-    }
-
-    .pillar-card-bottom h3 {
-      font-size: 0.96rem;
-      font-weight: 700;
-      line-height: 1.3;
-      color: #ffffff;
-      margin-bottom: 0.35rem;
-    }
-
-    .pillar-card-bottom p {
-      font-size: 0.75rem;
-      line-height: 1.45;
-      color: var(--text-secondary);
+      white-space: nowrap;
     }
 
     .pillar-arrow-circle {
-      width: 32px;
-      height: 32px;
+      width: 34px;
+      height: 34px;
       border-radius: 50%;
       border: 1px solid rgba(255, 255, 255, 0.28);
       background: rgba(255, 255, 255, 0.08);
@@ -803,7 +835,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      font-size: 0.85rem;
+      font-size: 0.88rem;
       transition: all var(--transition);
     }
 
@@ -813,76 +845,27 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       border-color: var(--lime-primary);
     }
 
-    /* Centerpiece Column inside Bento (Title + Glowing Concentric Sprout) */
-    .impact-center-col {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: space-between;
-      text-align: center;
-      padding: 0.5rem 0.65rem 0 0.65rem;
-    }
-
-    .impact-center-col h2 {
-      font-size: clamp(1.3rem, 2.1vw, 1.72rem);
-      font-weight: 800;
-      line-height: 1.24;
-      color: #ffffff;
-      margin-bottom: 0.6rem;
-      letter-spacing: -0.015em;
-    }
-
-    .impact-center-col p {
-      font-size: 0.8rem;
-      color: var(--text-secondary);
-      line-height: 1.55;
-      margin-bottom: 1.25rem;
-    }
-
-    .sprout-radar {
-      position: relative;
-      width: 148px;
-      height: 148px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-top: auto;
-    }
-
-    .radar-ring {
-      position: absolute;
-      border-radius: 50%;
-      border: 1px solid rgba(184, 220, 114, 0.24);
-    }
-
-    .radar-ring-1 {
-      width: 144px;
-      height: 144px;
-      background: radial-gradient(circle, rgba(163, 230, 53, 0.14) 0%, transparent 70%);
-    }
-
-    .radar-ring-2 {
-      width: 102px;
-      height: 102px;
-      border-color: rgba(184, 220, 114, 0.36);
-    }
-
-    .radar-core {
+    .pillar-card-bottom {
       position: relative;
       z-index: 2;
-      width: 58px;
-      height: 58px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #273c22 0%, #162414 100%);
-      border: 1.5px solid var(--lime-primary);
-      box-shadow: 0 0 28px rgba(184, 220, 114, 0.42);
-      color: var(--lime-primary);
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      margin-top: 1.5rem;
     }
 
-    /* Bottom Flanking Commitments under Bento */
+    .pillar-card-bottom h3 {
+      font-size: 1.02rem;
+      font-weight: 700;
+      line-height: 1.32;
+      color: #ffffff;
+      margin-bottom: 0.45rem;
+    }
+
+    .pillar-card-bottom p {
+      font-size: 0.82rem;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    /* Bottom Flanking Commitments */
     .impact-bottom-bar {
       display: flex;
       justify-content: space-between;
@@ -916,7 +899,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
        SECTION 3: HUB INDUK KOPERASI SEKUNDER KABUPATEN GARUT
        ======================================================================== */
     .section {
-      padding: 4.5rem 0;
+      padding: 4rem 0;
     }
 
     .section-dark-alt {
@@ -928,19 +911,19 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     .hub-card-glass {
       display: grid;
       grid-template-columns: 0.95fr 1.05fr;
-      gap: 2.5rem;
+      gap: 2.25rem;
       align-items: center;
       background: var(--bg-card);
       border: 1px solid var(--border-subtle);
       border-radius: var(--radius-lg);
-      padding: 2rem;
+      padding: 1.85rem;
       box-shadow: var(--shadow-lg);
       backdrop-filter: blur(12px);
     }
 
     .hub-media-box {
       position: relative;
-      height: 360px;
+      height: 340px;
       border-radius: 20px;
       overflow: hidden;
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -963,7 +946,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       right: 1rem;
       padding: 0.85rem 1rem;
       border-radius: var(--radius-md);
-      background: rgba(10, 17, 12, 0.82);
+      background: rgba(10, 17, 12, 0.84);
       border: 1px solid rgba(255, 255, 255, 0.14);
       backdrop-filter: blur(10px);
       display: flex;
@@ -985,33 +968,33 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       font-weight: 700;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      margin-bottom: 0.7rem;
+      margin-bottom: 0.65rem;
     }
 
     .section-title {
-      font-size: clamp(1.45rem, 2.6vw, 2.05rem);
+      font-size: clamp(1.4rem, 2.5vw, 1.95rem);
       font-weight: 800;
       line-height: 1.24;
       color: #ffffff;
-      margin-bottom: 0.55rem;
+      margin-bottom: 0.5rem;
       letter-spacing: -0.02em;
     }
 
     .section-desc {
-      font-size: 0.92rem;
+      font-size: 0.9rem;
       color: var(--text-secondary);
-      line-height: 1.65;
+      line-height: 1.6;
     }
 
     .hub-spec-stack {
       display: flex;
       flex-direction: column;
-      gap: 0.75rem;
-      margin: 1.35rem 0 1.6rem 0;
+      gap: 0.7rem;
+      margin: 1.25rem 0 1.45rem 0;
     }
 
     .hub-spec-row {
-      padding: 0.9rem 1.05rem;
+      padding: 0.85rem 1rem;
       border-radius: var(--radius-md);
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--border-subtle);
@@ -1024,22 +1007,22 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
 
     .hub-spec-row strong {
       display: block;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       color: var(--lime-primary);
-      margin-bottom: 0.18rem;
+      margin-bottom: 0.15rem;
     }
 
     .hub-spec-row span {
-      font-size: 0.82rem;
+      font-size: 0.81rem;
       color: var(--text-secondary);
     }
 
     /* ========================================================================
-       SECTION 4: 5 KOPERASI PRIMER ANGGOTA KOPSERA GARUT
+       SECTION 4: 5 KOPERASI PRIMER (1 BARIS + PAGINATION 1, 2, DST.)
        ======================================================================== */
     .section-head-center {
       max-width: 720px;
-      margin: 0 auto 2.25rem auto;
+      margin: 0 auto 1.85rem auto;
       text-align: center;
     }
 
@@ -1048,11 +1031,11 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       justify-content: center;
       flex-wrap: wrap;
       gap: 0.6rem;
-      margin-bottom: 2.25rem;
+      margin-bottom: 1.85rem;
     }
 
     .filter-btn {
-      padding: 0.55rem 1.2rem;
+      padding: 0.52rem 1.15rem;
       border-radius: var(--radius-pill);
       border: 1px solid var(--border-subtle);
       background: rgba(255, 255, 255, 0.05);
@@ -1074,15 +1057,15 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
 
     .primers-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(355px, 1fr));
-      gap: 1.45rem;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1.35rem;
     }
 
     .primer-card {
       background: var(--bg-card);
       border: 1px solid var(--border-subtle);
-      border-radius: 24px;
-      padding: 1.1rem;
+      border-radius: 22px;
+      padding: 1.05rem;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -1092,7 +1075,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     .primer-card:hover {
-      transform: translateY(-5px);
+      transform: translateY(-4px);
       border-color: var(--border-glow);
       box-shadow: var(--shadow-lg);
     }
@@ -1100,10 +1083,10 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     .primer-media {
       position: relative;
       width: 100%;
-      height: 175px;
-      border-radius: 16px;
+      height: 158px;
+      border-radius: 15px;
       overflow: hidden;
-      margin-bottom: 1.05rem;
+      margin-bottom: 0.95rem;
       background:
         radial-gradient(circle at 80% 20%, rgba(245, 185, 66, 0.28), transparent 55%),
         linear-gradient(135deg, #1d3120 0%, #365632 100%);
@@ -1120,85 +1103,87 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       content: '';
       position: absolute;
       inset: 0;
-      background: linear-gradient(180deg, rgba(10, 16, 12, 0.25) 0%, rgba(10, 16, 12, 0.65) 100%);
+      background: linear-gradient(180deg, rgba(10, 16, 12, 0.22) 0%, rgba(10, 16, 12, 0.65) 100%);
       pointer-events: none;
     }
 
     .primer-badges-top {
       position: absolute;
-      top: 0.75rem;
-      left: 0.75rem;
-      right: 0.75rem;
+      top: 0.7rem;
+      left: 0.7rem;
+      right: 0.7rem;
       z-index: 2;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.45rem;
     }
 
     .badge-code {
-      padding: 0.25rem 0.7rem;
+      padding: 0.24rem 0.68rem;
       border-radius: var(--radius-pill);
       background: var(--lime-primary);
       color: var(--lime-dark);
-      font-size: 0.72rem;
+      font-size: 0.71rem;
       font-weight: 800;
+      white-space: nowrap;
     }
 
     .badge-district {
-      padding: 0.25rem 0.7rem;
+      padding: 0.24rem 0.68rem;
       border-radius: var(--radius-pill);
-      background: rgba(10, 17, 12, 0.76);
+      background: rgba(10, 17, 12, 0.78);
       border: 1px solid rgba(255, 255, 255, 0.16);
       backdrop-filter: blur(6px);
       color: #ffffff;
-      font-size: 0.72rem;
+      font-size: 0.71rem;
       font-weight: 600;
+      white-space: nowrap;
     }
 
     .primer-inner {
-      padding: 0 0.35rem;
+      padding: 0 0.25rem;
     }
 
     .primer-name {
-      font-size: 1.08rem;
+      font-size: 1.04rem;
       font-weight: 800;
       color: #ffffff;
-      margin-bottom: 0.25rem;
+      margin-bottom: 0.22rem;
       line-height: 1.3;
     }
 
     .primer-sector {
-      font-size: 0.82rem;
+      font-size: 0.8rem;
       font-weight: 700;
       color: var(--lime-primary);
-      margin-bottom: 0.6rem;
+      margin-bottom: 0.55rem;
     }
 
     .primer-narrative {
-      font-size: 0.83rem;
+      font-size: 0.81rem;
       color: var(--text-secondary);
-      margin-bottom: 1rem;
-      line-height: 1.55;
+      margin-bottom: 0.85rem;
+      line-height: 1.52;
     }
 
     .primer-kpi-strip {
       display: grid;
       grid-template-columns: auto 1fr;
-      gap: 0.9rem;
-      padding: 0.75rem 0.9rem;
+      gap: 0.85rem;
+      padding: 0.68rem 0.85rem;
       border-radius: var(--radius-sm);
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--border-subtle);
-      font-size: 0.78rem;
-      margin-bottom: 1rem;
+      font-size: 0.77rem;
+      margin-bottom: 0.9rem;
     }
 
     .primer-kpi-strip span {
       display: block;
-      font-size: 0.7rem;
+      font-size: 0.69rem;
       color: var(--text-muted);
-      margin-bottom: 0.12rem;
+      margin-bottom: 0.1rem;
     }
 
     .primer-kpi-strip strong {
@@ -1207,22 +1192,22 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     .cap-heading {
-      font-size: 0.71rem;
+      font-size: 0.7rem;
       font-weight: 700;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.07em;
       text-transform: uppercase;
       color: var(--text-muted);
-      margin-bottom: 0.5rem;
+      margin-bottom: 0.45rem;
     }
 
     .cap-stack {
       display: flex;
       flex-direction: column;
-      gap: 0.5rem;
+      gap: 0.45rem;
     }
 
     .cap-item {
-      padding: 0.62rem 0.8rem;
+      padding: 0.58rem 0.75rem;
       border-radius: var(--radius-sm);
       background: rgba(10, 17, 12, 0.55);
       border: 1px solid var(--border-subtle);
@@ -1233,52 +1218,58 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       justify-content: space-between;
       align-items: center;
       gap: 0.5rem;
-      font-size: 0.82rem;
+      font-size: 0.81rem;
       font-weight: 700;
       color: #ffffff;
     }
 
     .cap-item-sub {
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       color: var(--text-muted);
-      margin-top: 0.22rem;
-      line-height: 1.45;
+      margin-top: 0.2rem;
+      line-height: 1.42;
     }
 
+    /* Tag Pill Anti-Wrap (Tidak Terpotong / Menumpuk 2 Baris) */
     .tag-pill {
-      padding: 0.16rem 0.58rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.24rem 0.72rem;
       border-radius: var(--radius-pill);
-      font-size: 0.68rem;
+      font-size: 0.71rem;
       font-weight: 700;
+      line-height: 1.2;
+      white-space: nowrap;
       flex-shrink: 0;
     }
 
     .tag-raw {
       background: rgba(184, 220, 114, 0.16);
       color: var(--lime-primary);
-      border: 1px solid rgba(184, 220, 114, 0.32);
+      border: 1px solid rgba(184, 220, 114, 0.34);
     }
 
     .tag-proc {
       background: rgba(245, 185, 66, 0.16);
       color: var(--amber-sun);
-      border: 1px solid rgba(245, 185, 66, 0.34);
+      border: 1px solid rgba(245, 185, 66, 0.36);
     }
 
     .primer-footer {
-      margin-top: 1.05rem;
-      padding: 0.75rem 0.35rem 0.15rem 0.35rem;
+      margin-top: 0.95rem;
+      padding: 0.7rem 0.25rem 0.1rem 0.25rem;
       border-top: 1px dashed rgba(255, 255, 255, 0.14);
       display: flex;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 0.4rem;
-      font-size: 0.74rem;
+      font-size: 0.73rem;
       color: var(--text-muted);
     }
 
     /* ========================================================================
-       SECTION 5: KATALOG PASOKAN B2B TABLE
+       SECTION 5: KATALOG PASOKAN B2B TABLE + PAGINATION BAR (1, 2, 3...)
        ======================================================================== */
     .catalog-glass {
       background: var(--bg-card);
@@ -1295,6 +1286,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
 
     table {
       width: 100%;
+      min-width: 820px;
       border-collapse: collapse;
       font-size: 0.86rem;
       text-align: left;
@@ -1306,8 +1298,8 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     th {
-      padding: 1rem 1.15rem;
-      font-size: 0.74rem;
+      padding: 0.95rem 1.15rem;
+      font-size: 0.73rem;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.06em;
@@ -1316,10 +1308,15 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     td {
-      padding: 1rem 1.15rem;
+      padding: 0.95rem 1.15rem;
       border-bottom: 1px solid var(--border-subtle);
       color: var(--text-secondary);
       vertical-align: middle;
+      line-height: 1.48;
+    }
+
+    .col-nowrap {
+      white-space: nowrap;
     }
 
     tbody tr:hover {
@@ -1330,6 +1327,78 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       border-bottom: none;
     }
 
+    /* Pagination Bar (1, 2, 3, dst.) */
+    .pagination-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      padding: 0.95rem 1.25rem;
+      background: rgba(10, 16, 12, 0.45);
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .pagination-standalone {
+      margin-top: 1.5rem;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+    }
+
+    .pagination-info {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .pagination-info strong {
+      color: var(--text-primary);
+    }
+
+    .pagination-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+
+    .page-btn {
+      min-width: 36px;
+      height: 36px;
+      padding: 0 0.7rem;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-subtle);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all var(--transition);
+    }
+
+    .page-btn:hover:not(:disabled) {
+      border-color: var(--lime-primary);
+      color: var(--lime-primary);
+      background: rgba(184, 220, 114, 0.12);
+    }
+
+    .page-btn.active {
+      background: var(--lime-primary);
+      color: var(--lime-dark);
+      border-color: var(--lime-primary);
+      box-shadow: 0 4px 12px rgba(184, 220, 114, 0.25);
+    }
+
+    .page-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
     /* ========================================================================
        SECTION 6: CTA BANNER & FOOTER
        ======================================================================== */
@@ -1337,7 +1406,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       position: relative;
       border-radius: 28px;
       overflow: hidden;
-      padding: 3rem 2.75rem;
+      padding: 2.75rem;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -1367,7 +1436,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
 
     .footer {
       border-top: 1px solid var(--border-subtle);
-      padding: 2.25rem 0;
+      padding: 2.1rem 0;
       font-size: 0.82rem;
       color: var(--text-muted);
       background: #080d0a;
@@ -1521,16 +1590,14 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
     }
 
     /* ========================================================================
-       RESPONSIVE BREAKPOINTS (SCALABLE DESKTOP -> TABLET -> MOBILE)
+       RESPONSIVE BREAKPOINTS
        ======================================================================== */
-    @media (max-width: 1120px) {
-      .impact-bento-grid {
+    @media (max-width: 1080px) {
+      .pillars-four-grid {
         grid-template-columns: repeat(2, 1fr);
       }
-      .impact-center-col {
-        grid-column: 1 / -1;
-        order: -1;
-        margin-bottom: 0.75rem;
+      .primers-grid {
+        grid-template-columns: repeat(2, 1fr);
       }
       .quick-anchors {
         display: none;
@@ -1561,7 +1628,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       }
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 640px) {
       .nav-grid {
         grid-template-columns: auto 1fr auto;
       }
@@ -1571,7 +1638,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       .btn-hide-xs {
         display: none;
       }
-      .impact-bento-grid {
+      .pillars-four-grid {
         grid-template-columns: 1fr;
       }
       .primers-grid {
@@ -1581,7 +1648,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
         padding: 2rem 1.4rem;
       }
       .hub-media-box {
-        height: 260px;
+        height: 250px;
       }
     }
   </style>
@@ -1605,10 +1672,9 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
   <?php endif; ?>
 
   <!-- ======================================================================
-       HERO STAGE (TONE & LAYOUT SESUAI REFERENSI KOPSERA.JPG)
+       HERO STAGE
        ====================================================================== -->
   <section class="hero-stage">
-    <!-- Top Header Bar -->
     <header class="hero-nav">
       <div class="container nav-grid">
         <div class="nav-left">
@@ -1648,7 +1714,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       </div>
     </header>
 
-    <!-- Center-Bottom Hero Content -->
     <div class="hero-body">
       <div class="container">
         <div class="hero-kicker">SUPPLY CHAIN ECOSYSTEM &bull; KABUPATEN GARUT</div>
@@ -1658,7 +1723,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
         </div>
 
         <div class="hero-overlay-grid">
-          <!-- Left Overlay: Headline, Description, Primary CTA & Trust Strip -->
           <div class="hero-left-panel">
             <h1 class="hero-headline">
               Satu Pintu Pasokan Skala Besar dari 5 Koperasi Primer Unggulan Garut
@@ -1691,7 +1755,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
             </div>
           </div>
 
-          <!-- Right Overlay: Handwritten Motto, 3 Pillars & Story Anchor -->
           <div class="hero-right-panel">
             <div class="script-motto">
               Pasokan Terukur,<br>Tumbuh Bersama
@@ -1725,7 +1788,6 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       </div>
     </div>
 
-    <!-- Curved Arch Divider (Notch) -->
     <div class="hero-arch-divider">
       <div class="arch-cap">
         <span class="arch-sprout" aria-hidden="true">
@@ -1742,22 +1804,37 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
   </section>
 
   <!-- ======================================================================
-       SECTION 2: 4 PILAR BENTO SHOWCASE + GLOWING SPROUT CENTER
+       SECTION 2: 4 PILAR EKOSISTEM (GRID 4 KOLOM RAPI & PROPORSIONAL)
        ====================================================================== -->
   <section id="ekosistem" class="impact-section">
     <div class="container">
-      <div class="impact-bento-grid">
+      <div class="impact-header-row">
+        <div class="sprout-emblem" aria-hidden="true">
+          <span class="sprout-core-mini">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 20h10"/>
+              <path d="M10 20c5.5-2.5.8-6.4 3-10"/>
+              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/>
+              <path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>
+            </svg>
+          </span>
+        </div>
+        <h2>Infrastruktur Rantai Pasok Terintegrasi dari Hulu ke Industri.</h2>
+        <p>
+          Menghilangkan rantai perantara berlapis dengan tata kelola koperasi modern yang transparan, terukur, dan siap memenuhi standar pengadaan Horeca, ritel modern, hingga industri pangan.
+        </p>
+      </div>
+
+      <div class="pillars-four-grid">
         <!-- Pillar 01 -->
         <article class="pillar-visual-card pillar-bg-1">
           <div class="pillar-card-top">
             <span class="pillar-chip">01 &bull; Konsolidasi</span>
+            <a href="#koperasi-primer" class="pillar-arrow-circle" aria-label="Lihat Koperasi Primer">&rarr;</a>
           </div>
           <div class="pillar-card-bottom">
-            <div>
-              <h3>Kapasitas Pasokan Skala Besar</h3>
-              <p>Gabungan produksi 5 koperasi primer lintas kecamatan menjamin kontinuitas suplai tanpa kekosongan stok.</p>
-            </div>
-            <a href="#koperasi-primer" class="pillar-arrow-circle" aria-label="Lihat Koperasi Primer">&rarr;</a>
+            <h3>Kapasitas Pasokan Skala Besar</h3>
+            <p>Gabungan produksi 5 koperasi primer lintas kecamatan (Cisurupan, Sukaresmi, Pasirwangi) menjamin kontinuitas suplai tanpa kekosongan stok.</p>
           </div>
         </article>
 
@@ -1765,50 +1842,23 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
         <article class="pillar-visual-card pillar-bg-2">
           <div class="pillar-card-top">
             <span class="pillar-chip">02 &bull; Kepastian</span>
-          </div>
-          <div class="pillar-card-bottom">
-            <div>
-              <h3>Harga Terkunci &amp; Transparan</h3>
-              <p>Skema pembelian Putus maupun Kontrak Berkala dengan harga dikunci di awal tanpa biaya tersembunyi.</p>
-            </div>
             <a href="#katalog-pasokan" class="pillar-arrow-circle" aria-label="Lihat Katalog Pasokan">&rarr;</a>
           </div>
+          <div class="pillar-card-bottom">
+            <h3>Harga Terkunci &amp; Transparan</h3>
+            <p>Skema pembelian Putus maupun Kontrak Berkala dengan harga yang dikunci di awal kesepakatan dan bebas biaya tersembunyi.</p>
+          </div>
         </article>
-
-        <!-- Center Statement + Glowing Concentric Sprout -->
-        <div class="impact-center-col">
-          <div>
-            <h2>Infrastruktur Rantai Pasok Terintegrasi dari Hulu ke Industri.</h2>
-            <p>
-              Menghilangkan rantai perantara berlapis dengan tata kelola koperasi modern yang transparan, terukur, dan siap memenuhi standar pengadaan Horeca, ritel modern, hingga industri pangan.
-            </p>
-          </div>
-
-          <div class="sprout-radar" aria-hidden="true">
-            <span class="radar-ring radar-ring-1"></span>
-            <span class="radar-ring radar-ring-2"></span>
-            <span class="radar-core">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M7 20h10"/>
-                <path d="M10 20c5.5-2.5.8-6.4 3-10"/>
-                <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/>
-                <path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>
-              </svg>
-            </span>
-          </div>
-        </div>
 
         <!-- Pillar 03 -->
         <article class="pillar-visual-card pillar-bg-3">
           <div class="pillar-card-top">
             <span class="pillar-chip">03 &bull; Standar Mutu</span>
+            <a href="#hub-induk" class="pillar-arrow-circle" aria-label="Lihat Tata Kelola Hub">&rarr;</a>
           </div>
           <div class="pillar-card-bottom">
-            <div>
-              <h3>Quality Control &amp; Failover H-2</h3>
-              <p>Pemantauan kesiapan H-2 (48 jam sebelum kirim) dengan pengalihan otomatis ke koperasi cadangan.</p>
-            </div>
-            <a href="#hub-induk" class="pillar-arrow-circle" aria-label="Lihat Tata Kelola Hub">&rarr;</a>
+            <h3>Quality Control &amp; Failover H-2</h3>
+            <p>Sistem pemantauan kesiapan H-2 (48 jam sebelum kirim) dengan pengalihan otomatis ke koperasi cadangan jika terjadi kendala lapangan.</p>
           </div>
         </article>
 
@@ -1816,18 +1866,15 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
         <article class="pillar-visual-card pillar-bg-4">
           <div class="pillar-card-top">
             <span class="pillar-chip">04 &bull; Fleksibilitas</span>
+            <a href="<?= e(BASE_URL . '/register_buyer.php') ?>" class="pillar-arrow-circle" aria-label="Daftar Mitra Buyer">&rarr;</a>
           </div>
           <div class="pillar-card-bottom">
-            <div>
-              <h3>Dukungan DP maupun TOP B2B</h3>
-              <p>Mitra perusahaan terverifikasi KYB dapat memilih pembayaran uang muka (CBD/DP) atau Term of Payment.</p>
-            </div>
-            <a href="<?= e(BASE_URL . '/register_buyer.php') ?>" class="pillar-arrow-circle" aria-label="Daftar Mitra Buyer">&rarr;</a>
+            <h3>Dukungan DP maupun TOP B2B</h3>
+            <p>Mitra perusahaan terverifikasi KYB dapat memilih pembayaran uang muka (CBD/DP) atau fasilitas Term of Payment (TOP) sesuai plafon kredit.</p>
           </div>
         </article>
       </div>
 
-      <!-- Bottom Trust Callouts -->
       <div class="impact-bottom-bar">
         <div class="commitment-badge">
           <span class="commitment-num">100%</span>
@@ -1853,7 +1900,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       <div class="hub-card-glass">
         <div class="hub-media-box">
           <img
-            src="<?= e(BASE_URL . '/assets/img/hub-sekunder.png') ?>"
+            src="<?= e(BASE_URL . '/assets/img/hub-sekunder.jpg') ?>"
             alt="<?= e($sekunder['name'] ?? APP_FULL_NAME) ?>"
             onerror="this.style.display='none'">
           <div class="hub-media-overlay">
@@ -1899,7 +1946,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
   </section>
 
   <!-- ======================================================================
-       SECTION 4: 5 KOPERASI PRIMER ANGGOTA KOPSERA KABUPATEN GARUT
+       SECTION 4: 5 KOPERASI PRIMER (1 BARIS + PAGINATION 1, 2, DST.)
        ====================================================================== -->
   <section id="koperasi-primer" class="section">
     <div class="container">
@@ -1925,7 +1972,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
             $meta = $primerSpotlightMeta[$code] ?? [
                 'sector'   => 'Agribisnis & Produk Pangan Regional Garut',
                 'strength' => 'Kualitas Terstandar & Siap Kontrak',
-                'image'    => 'primer-1.png',
+                'image'    => 'primer-1.jpg',
             ];
             $caps = $capsByPrimer[$pid] ?? [];
             $isRaw = !empty($hasRawByPrimer[$pid]);
@@ -2002,11 +2049,17 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
           </article>
         <?php endforeach; ?>
       </div>
+
+      <!-- Pagination Koperasi Primer (1, 2, dst.) -->
+      <div class="pagination-bar pagination-standalone" id="primerPaginationBar">
+        <div class="pagination-info" id="primerPaginationInfo"></div>
+        <div class="pagination-controls" id="primerPaginationControls"></div>
+      </div>
     </div>
   </section>
 
   <!-- ======================================================================
-       SECTION 5: KATALOG PRODUK SIAP KONTRAK B2B
+       SECTION 5: KATALOG PRODUK SIAP KONTRAK B2B (RAPI + PAGINATION 1, 2, 3...)
        ====================================================================== -->
   <section id="katalog-pasokan" class="section section-dark-alt">
     <div class="container">
@@ -2023,34 +2076,40 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
           <table>
             <thead>
               <tr>
-                <th>Kode SKU &amp; Nama Item</th>
-                <th>Kategori</th>
-                <th>Opsi Grade / Varian</th>
-                <th>Sertifikasi / Standar</th>
-                <th>Kesiapan Jaringan</th>
+                <th style="width: 30%;">Kode SKU &amp; Nama Item</th>
+                <th style="width: 15%;">Kategori</th>
+                <th style="width: 23%;">Opsi Grade / Varian</th>
+                <th style="width: 18%;">Sertifikasi / Standar</th>
+                <th style="width: 14%;">Kesiapan Jaringan</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="catalogTableBody">
               <?php foreach ($catalogList as $item): ?>
                 <tr>
                   <td>
                     <strong style="color: #ffffff;"><?= e($item['name']) ?></strong><br>
                     <small style="color: var(--text-muted);"><?= e($item['sku']) ?> &bull; Satuan: <?= e($item['unit']) ?></small>
                   </td>
-                  <td>
+                  <td class="col-nowrap">
                     <span class="tag-pill <?= $item['category_type'] === 'RAW_COMMODITY' ? 'tag-raw' : 'tag-proc' ?>">
                       <?= $item['category_type'] === 'RAW_COMMODITY' ? 'Bahan Mentah' : 'Produk Olahan' ?>
                     </span>
                   </td>
                   <td><?= e($item['grade_options']) ?></td>
                   <td><?= e($item['permits'] ?: 'Standar Mutu Kopsera') ?></td>
-                  <td>
+                  <td class="col-nowrap">
                     <strong style="color: var(--lime-primary);"><?= (int) $item['supplier_count'] ?> Koperasi Primer</strong>
                   </td>
                 </tr>
               <?php endforeach; ?>
             </tbody>
           </table>
+        </div>
+
+        <!-- Pagination Katalog Komoditas (1, 2, 3, dst.) -->
+        <div class="pagination-bar" id="catalogPaginationBar">
+          <div class="pagination-info" id="catalogPaginationInfo"></div>
+          <div class="pagination-controls" id="catalogPaginationControls"></div>
         </div>
       </div>
     </div>
@@ -2088,7 +2147,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
   </footer>
 
   <!-- ======================================================================
-       SLIDE-OUT NAVIGATION DRAWER (DARI TOMBOL GARIS DUA KIRI ATAS)
+       SLIDE-OUT NAVIGATION DRAWER
        ====================================================================== -->
   <div id="navDrawer" class="drawer-backdrop" onclick="closeDrawerOnBackdrop(event)">
     <aside class="drawer-panel" aria-label="Menu Navigasi Portal">
@@ -2118,7 +2177,7 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
   </div>
 
   <!-- ======================================================================
-       MODAL LOGIN PORTAL (LENGKAP DENGAN AKUN PENGUJIAN)
+       MODAL LOGIN PORTAL
        ====================================================================== -->
   <div id="loginModal" class="modal-backdrop <?= $errorBanner !== '' ? 'open' : '' ?>">
     <div class="modal-card">
@@ -2186,21 +2245,133 @@ $isLoggedOut = (($_GET['logged_out'] ?? '') === '1');
       document.getElementById('login_password').value = 'password';
     }
 
-    function filterPrimers(category, btnEl) {
-      document.querySelectorAll('.filter-btn').forEach(function (btn) {
-        btn.classList.remove('active');
-      });
-      btnEl.classList.add('active');
+    // Helper pembuat tombol nomor halaman (1, 2, 3, dst.)
+    function buildPaginationControls(containerEl, currentPage, totalPages, onPageChange) {
+      containerEl.innerHTML = '';
+      if (totalPages <= 1) return;
 
-      document.querySelectorAll('#primersGrid .primer-card').forEach(function (card) {
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'page-btn';
+      prevBtn.innerHTML = '&lsaquo;';
+      prevBtn.title = 'Halaman Sebelumnya';
+      prevBtn.disabled = currentPage === 1;
+      prevBtn.addEventListener('click', () => onPageChange(currentPage - 1));
+      containerEl.appendChild(prevBtn);
+
+      for (let i = 1; i <= totalPages; i++) {
+        const numBtn = document.createElement('button');
+        numBtn.type = 'button';
+        numBtn.className = 'page-btn' + (i === currentPage ? ' active' : '');
+        numBtn.textContent = String(i);
+        numBtn.addEventListener('click', () => onPageChange(i));
+        containerEl.appendChild(numBtn);
+      }
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'page-btn';
+      nextBtn.innerHTML = '&rsaquo;';
+      nextBtn.title = 'Halaman Berikutnya';
+      nextBtn.disabled = currentPage === totalPages;
+      nextBtn.addEventListener('click', () => onPageChange(currentPage + 1));
+      containerEl.appendChild(nextBtn);
+    }
+
+    // 1. Filter + Pagination Kartu Koperasi Primer (3 Kartu per Halaman -> 1 Baris Rapi)
+    const PRIMERS_PER_PAGE = 3;
+    let currentPrimerFilter = 'all';
+    let currentPrimerPage = 1;
+
+    function renderPrimers() {
+      const allCards = Array.from(document.querySelectorAll('#primersGrid .primer-card'));
+      const matched = allCards.filter(card => {
         const cats = card.getAttribute('data-categories') || '';
-        if (category === 'all' || cats.indexOf(category) !== -1) {
-          card.style.display = 'flex';
-        } else {
-          card.style.display = 'none';
-        }
+        return currentPrimerFilter === 'all' || cats.indexOf(currentPrimerFilter) !== -1;
+      });
+
+      const total = matched.length;
+      const totalPages = Math.max(1, Math.ceil(total / PRIMERS_PER_PAGE));
+      if (currentPrimerPage > totalPages) currentPrimerPage = totalPages;
+
+      const startIdx = (currentPrimerPage - 1) * PRIMERS_PER_PAGE;
+      const endIdx = startIdx + PRIMERS_PER_PAGE;
+
+      allCards.forEach(card => {
+        card.style.display = 'none';
+      });
+
+      matched.slice(startIdx, endIdx).forEach(card => {
+        card.style.display = 'flex';
+      });
+
+      const bar = document.getElementById('primerPaginationBar');
+      const info = document.getElementById('primerPaginationInfo');
+      const controls = document.getElementById('primerPaginationControls');
+
+      if (total <= PRIMERS_PER_PAGE) {
+        bar.style.display = 'none';
+      } else {
+        bar.style.display = 'flex';
+        const showFrom = startIdx + 1;
+        const showTo = Math.min(endIdx, total);
+        info.innerHTML = `Menampilkan <strong>${showFrom}&ndash;${showTo}</strong> dari <strong>${total}</strong> Koperasi Primer (Halaman <strong>${currentPrimerPage}</strong> dari ${totalPages})`;
+        buildPaginationControls(controls, currentPrimerPage, totalPages, (newPage) => {
+          currentPrimerPage = newPage;
+          renderPrimers();
+        });
+      }
+    }
+
+    function filterPrimers(category, btnEl) {
+      document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
+      btnEl.classList.add('active');
+      currentPrimerFilter = category;
+      currentPrimerPage = 1;
+      renderPrimers();
+    }
+
+    // 2. Pagination Tabel Katalog Komoditas (4 Baris per Halaman -> Ringkas & Tidak Panjang ke Bawah)
+    const CATALOG_PER_PAGE = 4;
+    let currentCatalogPage = 1;
+
+    function renderCatalogTable() {
+      const rows = Array.from(document.querySelectorAll('#catalogTableBody tr'));
+      const total = rows.length;
+      const totalPages = Math.max(1, Math.ceil(total / CATALOG_PER_PAGE));
+      if (currentCatalogPage > totalPages) currentCatalogPage = totalPages;
+
+      const startIdx = (currentCatalogPage - 1) * CATALOG_PER_PAGE;
+      const endIdx = startIdx + CATALOG_PER_PAGE;
+
+      rows.forEach((row, idx) => {
+        row.style.display = (idx >= startIdx && idx < endIdx) ? '' : 'none';
+      });
+
+      const bar = document.getElementById('catalogPaginationBar');
+      const info = document.getElementById('catalogPaginationInfo');
+      const controls = document.getElementById('catalogPaginationControls');
+
+      if (total === 0) {
+        bar.style.display = 'none';
+        return;
+      }
+
+      bar.style.display = 'flex';
+      const showFrom = startIdx + 1;
+      const showTo = Math.min(endIdx, total);
+      info.innerHTML = `Menampilkan <strong>${showFrom}&ndash;${showTo}</strong> dari <strong>${total}</strong> komoditas (Halaman <strong>${currentCatalogPage}</strong> dari ${totalPages})`;
+
+      buildPaginationControls(controls, currentCatalogPage, totalPages, (newPage) => {
+        currentCatalogPage = newPage;
+        renderCatalogTable();
       });
     }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      renderPrimers();
+      renderCatalogTable();
+    });
 
     document.getElementById('loginModal').addEventListener('click', function (e) {
       if (e.target === this) {

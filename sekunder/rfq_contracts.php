@@ -292,18 +292,333 @@ $contracts = $db->query("
 require_once dirname(__DIR__) . '/includes/header.php';
 ?>
 <style>
+  :root {
+    --kp-forest-950: #0a140e;
+    --kp-forest-900: #0f1d14;
+    --kp-forest-800: #162b1e;
+    --kp-forest-700: #1f3d2b;
+    --kp-lime: #b8dc72;
+    --kp-lime-bright: #ccf085;
+    --kp-lime-soft: rgba(184, 220, 114, 0.16);
+    --kp-canvas: #f5f7f5;
+    --kp-surface: #ffffff;
+    --kp-subtle: #f4f7f5;
+    --kp-border: #e1e8e3;
+    --kp-border-strong: #c8d4cc;
+    --kp-text-main: #101b14;
+    --kp-text-sub: #47584d;
+    --kp-text-muted: #6f8075;
+  }
+
+  /* Sinkronisasi Shell & Sidebar Dark Green + Clean White */
+  body {
+    background-color: var(--kp-canvas);
+    color: var(--kp-text-main);
+  }
+
+  .sidebar {
+    background: linear-gradient(180deg, var(--kp-forest-900) 0%, var(--kp-forest-950) 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    color: #f4f7f4;
+  }
+
+  .sidebar-brand {
+    background: rgba(255, 255, 255, 0.02);
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .brand-mark {
+    background: linear-gradient(135deg, var(--kp-lime) 0%, #7cb832 100%);
+    color: var(--kp-forest-950);
+    box-shadow: 0 4px 12px rgba(184, 220, 114, 0.25);
+  }
+
+  .brand-title { color: #ffffff; }
+  .brand-sub { color: #96ab9d; }
+
+  .sidebar-role-box {
+    background: rgba(184, 220, 114, 0.09);
+    border-color: rgba(184, 220, 114, 0.24);
+  }
+
+  .sidebar-role-tag {
+    background: var(--kp-lime);
+    color: var(--kp-forest-950);
+  }
+
+  .sidebar-entity-name { color: #f3f7f4; }
+  .nav-section-label { color: #7d9485; }
+
+  .nav-link {
+    color: #c5d4c9;
+    border-left: 3px solid transparent;
+  }
+
+  .nav-link:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+  }
+
+  .nav-link.active {
+    background: var(--kp-lime-soft);
+    color: var(--kp-lime);
+    border-left-color: var(--kp-lime);
+    box-shadow: none;
+  }
+
+  .sidebar-footer {
+    background: rgba(0, 0, 0, 0.18);
+    border-top-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .sidebar-footer .btn,
+  .sidebar-footer a {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
+
+  .sidebar-footer .btn:hover,
+  .sidebar-footer a:hover {
+    background: rgba(220, 38, 38, 0.22);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fecaca;
+  }
+
+  .topbar {
+    background: rgba(255, 255, 255, 0.96);
+    border-bottom-color: var(--kp-border);
+  }
+
+  .page-heading {
+    color: var(--kp-forest-900);
+    font-weight: 800;
+  }
+
+  .user-pill {
+    background: #f1f5f2;
+    border-color: var(--kp-border);
+    color: var(--kp-forest-900);
+    white-space: nowrap;
+  }
+
+  /* Tombol, Card & Toolbar */
+  .btn-primary {
+    background: var(--kp-forest-800);
+    border-color: var(--kp-forest-800);
+    color: #ffffff;
+    font-weight: 700;
+    border-radius: 10px;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: var(--kp-forest-900);
+  }
+
+  .btn-secondary {
+    background: #ffffff;
+    border-color: var(--kp-border-strong);
+    color: var(--kp-forest-900);
+    font-weight: 700;
+    border-radius: 10px;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: #ecf4ee;
+    border-color: var(--kp-forest-800);
+  }
+
+  .badge {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .card {
+    background: var(--kp-surface);
+    border: 1px solid var(--kp-border);
+    border-radius: 16px;
+    padding: 1.35rem 1.45rem;
+    box-shadow: 0 4px 14px rgba(15, 29, 20, 0.04);
+  }
+
+  .card-title {
+    color: var(--kp-forest-900);
+    font-weight: 800;
+  }
+
+  .rfq-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .rfq-search-input {
+    min-width: 250px;
+    height: 38px;
+    padding: 0 0.85rem;
+    border: 1px solid var(--kp-border-strong);
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 0.83rem;
+    background: var(--kp-subtle);
+    color: var(--kp-text-main);
+  }
+
+  .rfq-search-input:focus {
+    outline: none;
+    background: #ffffff;
+    border-color: var(--kp-forest-800);
+    box-shadow: 0 0 0 3px rgba(22, 43, 30, 0.1);
+  }
+
+  /* Tabel Anti-Potong */
+  .table-wrap {
+    border: 1px solid var(--kp-border);
+    border-radius: 12px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table-wrap thead {
+    background: #f7faf8;
+  }
+
+  .table-wrap th {
+    color: var(--kp-forest-800);
+    font-weight: 800;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+    padding: 0.85rem 1rem;
+  }
+
+  .table-wrap td {
+    padding: 0.9rem 1rem;
+    vertical-align: top;
+    line-height: 1.48;
+  }
+
+  .contract-code-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.62rem;
+    border-radius: 999px;
+    background: var(--kp-forest-800);
+    color: var(--kp-lime);
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    margin-bottom: 0.3rem;
+  }
+
+  .col-nowrap {
+    white-space: nowrap;
+  }
+
+  .col-buyer {
+    min-width: 195px;
+  }
+
+  .col-product {
+    min-width: 185px;
+  }
+
+  /* Preview Kalkulasi Margin di Modal */
   .calc-preview {
-    background: var(--bg-subtle);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    padding: 0.85rem;
+    background: #f2f8f4;
+    border: 1px solid #cde2d3;
+    border-radius: 12px;
+    padding: 0.9rem 1rem;
     margin-bottom: 1rem;
     font-size: 0.84rem;
   }
+
   .calc-row {
     display: flex;
     justify-content: space-between;
-    padding: 0.2rem 0;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.24rem 0;
+  }
+
+  .calc-row + .calc-row {
+    border-top: 1px dashed #d6e4da;
+    margin-top: 0.2rem;
+    padding-top: 0.44rem;
+  }
+
+  /* Pagination Bar (1, 2, 3, dst.) */
+  .kp-pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    padding: 0.78rem 1rem;
+    background: #f8faf8;
+    border-top: 1px solid var(--kp-border);
+  }
+
+  .kp-pagination-info {
+    font-size: 0.79rem;
+    color: var(--kp-text-muted);
+    font-weight: 500;
+  }
+
+  .kp-pagination-info strong {
+    color: var(--kp-forest-900);
+  }
+
+  .kp-pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .kp-page-btn {
+    min-width: 33px;
+    height: 33px;
+    padding: 0 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--kp-border-strong);
+    background: #ffffff;
+    color: var(--kp-text-main);
+    font-family: inherit;
+    font-size: 0.79rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+
+  .kp-page-btn:hover:not(:disabled) {
+    border-color: var(--kp-forest-800);
+    background: #ecf4ee;
+    color: var(--kp-forest-900);
+  }
+
+  .kp-page-btn.active {
+    background: var(--kp-forest-800);
+    color: #ffffff;
+    border-color: var(--kp-forest-800);
+    box-shadow: 0 3px 8px rgba(15, 29, 20, 0.18);
+  }
+
+  .kp-page-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  @media (max-width: 640px) {
+    .rfq-toolbar-right,
+    .rfq-search-input {
+      width: 100%;
+    }
   }
 </style>
 
@@ -316,17 +631,23 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title">Daftar Permintaan (RFQ) & Kontrak Buyer (Putus vs. Kontrak)</h2>
-    <span class="badge badge-neutral">Total: <?= count($contracts) ?> Dokumen</span>
+    <div>
+      <h2 class="card-title">Daftar Permintaan (RFQ) &amp; Kontrak Buyer (Putus vs. Kontrak)</h2>
+      <p class="card-subtitle">Penetapan fee operator, penguncian harga (Price Lock), dan penerbitan termin tiket ke Primer</p>
+    </div>
+    <div class="rfq-toolbar-right">
+      <input type="text" id="rfqSearchInput" class="rfq-search-input" placeholder="Cari nomor kontrak, Buyer, atau komoditas...">
+      <span class="badge badge-neutral">Total: <?= count($contracts) ?> Dokumen</span>
+    </div>
   </div>
   <div class="table-wrap">
-    <table>
+    <table id="contractsTable">
       <thead>
         <tr>
-          <th>No. Kontrak & Skema</th>
+          <th>No. Kontrak &amp; Skema</th>
           <th>Perusahaan Buyer</th>
-          <th>Produk & Grade</th>
-          <th>Volume & Jadwal</th>
+          <th>Produk &amp; Grade</th>
+          <th>Volume &amp; Jadwal</th>
           <th>Harga Buyer / Primer</th>
           <th>Status</th>
           <th>Aksi Operator</th>
@@ -334,8 +655,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </thead>
       <tbody>
         <?php if (empty($contracts)): ?>
-          <tr>
-            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">
+          <tr data-empty-row="true">
+            <td colspan="7" style="text-align: center; color: var(--kp-text-muted); padding: 1.75rem;">
               Belum ada pengajuan RFQ dari Buyer.
             </td>
           </tr>
@@ -344,61 +665,77 @@ require_once dirname(__DIR__) . '/includes/header.php';
             <?php
               $isEditable = in_array($ct['status'], ['DRAFT_RFQ', 'COUNTER_OFFER'], true);
               $refBase = $ct['last_api_price'] ?? $ct['min_primer_hpp'] ?? $ct['locked_buyer_unit_price'];
+              $searchText = strtolower(
+                  ($ct['contract_number'] ?? '') . ' ' .
+                  ($ct['contract_type'] ?? '') . ' ' .
+                  ($ct['buyer_name'] ?? '') . ' ' .
+                  ($ct['buyer_masked_code'] ?? '') . ' ' .
+                  ($ct['product_name'] ?? '') . ' ' .
+                  ($ct['status'] ?? '')
+              );
             ?>
-            <tr>
-              <td>
-                <strong><?= e($ct['contract_number']) ?></strong><br>
+            <tr data-search="<?= e($searchText) ?>">
+              <td class="col-nowrap">
+                <span class="contract-code-pill"><?= e($ct['contract_number']) ?></span><br>
                 <span class="badge <?= $ct['contract_type'] === 'KONTRAK' ? 'badge-info' : 'badge-neutral' ?>">
                   Sistem <?= e($ct['contract_type']) ?>
                 </span>
               </td>
-              <td>
-                <strong><?= e($ct['buyer_name']) ?></strong><br>
-                <small style="color: var(--text-muted);"><?= e($ct['buyer_masked_code']) ?> | <?= e($ct['buyer_tier']) ?></small>
+              <td class="col-buyer">
+                <strong style="color: var(--kp-forest-900);"><?= e($ct['buyer_name']) ?></strong><br>
+                <small style="color: var(--kp-text-muted);"><?= e($ct['buyer_masked_code']) ?> &bull; <?= e($ct['buyer_tier']) ?></small>
               </td>
-              <td>
-                <?= e($ct['product_name']) ?><br>
-                <small style="color: var(--text-secondary);">Grade: <strong><?= e($ct['selected_grade']) ?></strong></small>
+              <td class="col-product">
+                <strong style="color: var(--kp-forest-900);"><?= e($ct['product_name']) ?></strong><br>
+                <small style="color: var(--kp-text-sub);">Grade: <strong><?= e($ct['selected_grade']) ?></strong></small>
               </td>
-              <td>
-                <strong><?= number_format((float) $ct['total_qty'], 0, ',', '.') ?> <?= e($ct['unit']) ?></strong><br>
-                <small style="color: var(--text-muted);"><?= e($ct['start_date']) ?> s/d <?= e($ct['end_date']) ?></small>
+              <td class="col-nowrap">
+                <strong style="color: var(--kp-forest-900);"><?= number_format((float) $ct['total_qty'], 0, ',', '.') ?> <?= e($ct['unit']) ?></strong><br>
+                <small style="color: var(--kp-text-muted);"><?= e($ct['start_date']) ?> s/d <?= e($ct['end_date']) ?></small>
               </td>
-              <td>
-                Buyer: <strong><?= formatRupiah($ct['locked_buyer_unit_price']) ?></strong><br>
+              <td class="col-nowrap">
+                Buyer: <strong style="color: var(--kp-forest-900);"><?= formatRupiah($ct['locked_buyer_unit_price']) ?></strong><br>
                 <?php if (!$isEditable): ?>
-                  Primer: <strong style="color: var(--brand-primary);"><?= formatRupiah($ct['locked_primer_unit_price']) ?></strong>
-                  <small style="color: var(--text-muted);">(Fee <?= number_format((float) $ct['operator_fee_pct'], 1) ?>%)</small>
+                  Primer: <strong style="color: var(--kp-forest-800);"><?= formatRupiah($ct['locked_primer_unit_price']) ?></strong>
+                  <small style="color: var(--kp-text-muted);">(Fee <?= number_format((float) $ct['operator_fee_pct'], 1) ?>%)</small>
                 <?php else: ?>
-                  <small style="color: var(--text-muted);">Acuan API/HPP: <?= formatRupiah($refBase) ?></small>
+                  <small style="color: var(--kp-text-muted);">Acuan API/HPP: <?= formatRupiah($refBase) ?></small>
                 <?php endif; ?>
               </td>
-              <td>
+              <td class="col-nowrap">
                 <span class="badge <?= $isEditable ? 'badge-warning' : 'badge-success' ?>"><?= e($ct['status']) ?></span>
                 <?php if ((int) $ct['ticket_count'] > 0): ?>
-                  <br><small style="color: var(--text-muted);"><?= (int) $ct['ticket_count'] ?> Tiket Terbit</small>
+                  <br><small style="color: var(--kp-text-muted);"><?= (int) $ct['ticket_count'] ?> Tiket Terbit</small>
                 <?php endif; ?>
               </td>
-              <td>
+              <td class="col-nowrap">
                 <?php if ($isEditable): ?>
-                  <button
-                    type="button"
-                    class="btn btn-primary btn-sm"
-                    onclick='openLockContractModal(<?= json_encode([
-                        "id"              => (int) $ct["id"],
-                        "contract_number" => $ct["contract_number"],
-                        "contract_type"   => $ct["contract_type"],
-                        "buyer_name"      => $ct["buyer_name"],
-                        "buyer_tier"      => $ct["buyer_tier"],
-                        "min_dp_pct"      => (float) $ct["min_dp_pct"],
-                        "product_name"    => $ct["product_name"],
-                        "unit"            => $ct["unit"],
-                        "total_qty"       => (float) $ct["total_qty"],
-                        "buyer_price"     => (float) $ct["locked_buyer_unit_price"],
-                        "min_primer_hpp"  => (float) ($ct["min_primer_hpp"] ?? 0),
-                    ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
-                    Atur Fee & Price Lock
-                  </button>
+                  <div style="display: flex; gap: 0.4rem; flex-wrap: nowrap;">
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      onclick='openLockContractModal(<?= json_encode([
+                          "id"              => (int) $ct["id"],
+                          "contract_number" => $ct["contract_number"],
+                          "contract_type"   => $ct["contract_type"],
+                          "buyer_name"      => $ct["buyer_name"],
+                          "buyer_tier"      => $ct["buyer_tier"],
+                          "min_dp_pct"      => (float) $ct["min_dp_pct"],
+                          "product_name"    => $ct["product_name"],
+                          "unit"            => $ct["unit"],
+                          "total_qty"       => (float) $ct["total_qty"],
+                          "buyer_price"     => (float) $ct["locked_buyer_unit_price"],
+                          "min_primer_hpp"  => (float) ($ct["min_primer_hpp"] ?? 0),
+                      ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
+                      Atur Fee &amp; Price Lock
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      onclick='openRejectRfqModal(<?= (int) $ct["id"] ?>, <?= json_encode($ct["contract_number"]) ?>)'>
+                      Tolak
+                    </button>
+                  </div>
                 <?php else: ?>
                   <a href="<?= e(BASE_URL . '/sekunder/demand_tickets.php?contract_id=' . (int) $ct['id']) ?>" class="btn btn-secondary btn-sm">
                     Lihat Tiket
@@ -407,9 +744,18 @@ require_once dirname(__DIR__) . '/includes/header.php';
               </td>
             </tr>
           <?php endforeach; ?>
+          <tr id="rfqNoMatchRow" data-empty-row="true" style="display: none;">
+            <td colspan="7" style="text-align: center; color: var(--kp-text-muted); padding: 1.5rem;">
+              Tidak ada dokumen RFQ atau kontrak yang cocok dengan kata kunci pencarian Anda.
+            </td>
+          </tr>
         <?php endif; ?>
       </tbody>
     </table>
+    <div id="rfqPaginationBar" class="kp-pagination-bar" style="display: none;">
+      <div id="rfqPaginationInfo" class="kp-pagination-info"></div>
+      <div id="rfqPaginationControls" class="kp-pagination-controls"></div>
+    </div>
   </div>
 </div>
 
@@ -417,8 +763,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
 <div id="modalLockContract" class="modal-backdrop">
   <div class="modal-box" style="max-width: 620px;">
     <div class="modal-header">
-      <h3 class="card-title" id="lockModalTitle">Atur Fee Operator & Price Lock</h3>
-      <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalLockContract">Tutup</button>
+      <h3 class="card-title" id="lockModalTitle">Atur Fee Operator &amp; Price Lock</h3>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="closeRfqModal('modalLockContract')">Tutup</button>
     </div>
     <form method="POST" action="">
       <?= csrfField() ?>
@@ -463,8 +809,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
       <div class="calc-preview">
         <div class="calc-row">
-          <span>Harga Bersih Diterima Primer (setelah fee & cadangan):</span>
-          <strong id="prev_primer_unit" style="color: var(--brand-primary);">Rp 0</strong>
+          <span>Harga Bersih Diterima Primer (setelah fee &amp; cadangan):</span>
+          <strong id="prev_primer_unit" style="color: var(--kp-forest-800);">Rp 0</strong>
         </div>
         <div class="calc-row">
           <span>Batas Minimum HPP Primer di Katalog:</span>
@@ -472,7 +818,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         </div>
         <div class="calc-row">
           <span>Total Nilai Kontrak Bruto Buyer:</span>
-          <strong id="prev_gross_total">Rp 0</strong>
+          <strong id="prev_gross_total" style="color: var(--kp-forest-900);">Rp 0</strong>
         </div>
       </div>
 
@@ -483,7 +829,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
           <span class="form-hint" id="termin_hint">Sistem Putus otomatis 1 kali pengiriman.</span>
         </div>
         <div class="form-group">
-          <label class="form-label" for="lock_delivery_mode">Jalur Logistik & Surat Jalan</label>
+          <label class="form-label" for="lock_delivery_mode">Jalur Logistik &amp; Surat Jalan</label>
           <select name="delivery_mode" id="lock_delivery_mode" class="form-control" required>
             <option value="SEKUNDER_WAREHOUSE">Konsolidasi Gudang Sekunder Garut</option>
             <option value="DIRECT_DROP_WHITELABEL">Direct Drop White-Label (Surat Jalan Sekunder)</option>
@@ -502,8 +848,33 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </div>
 
       <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
-        <button type="button" class="btn btn-secondary" data-close-modal="modalLockContract">Batal</button>
-        <button type="submit" class="btn btn-primary">Kunci Harga & Terbitkan Tiket</button>
+        <button type="button" class="btn btn-secondary" onclick="closeRfqModal('modalLockContract')">Batal</button>
+        <button type="submit" class="btn btn-primary">Kunci Harga &amp; Terbitkan Tiket</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Tolak RFQ Buyer -->
+<div id="modalRejectRfq" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3 class="card-title" id="rejectRfqTitle">Tolak Permintaan RFQ</h3>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="closeRfqModal('modalRejectRfq')">Tutup</button>
+    </div>
+    <form method="POST" action="">
+      <?= csrfField() ?>
+      <input type="hidden" name="form_action" value="reject_rfq">
+      <input type="hidden" name="contract_id" id="rej_contract_id">
+
+      <div class="form-group">
+        <label class="form-label">Alasan Penolakan RFQ (Wajib Audit Log)</label>
+        <textarea name="audit_reason" id="rej_reason" class="form-control" rows="2" required placeholder="Contoh: Kapasitas pasokan panen bulan ini sedang penuh / spesifikasi di luar standar"></textarea>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+        <button type="button" class="btn btn-secondary" onclick="closeRfqModal('modalRejectRfq')">Batal</button>
+        <button type="submit" class="btn btn-danger">Batalkan RFQ</button>
       </div>
     </form>
   </div>
@@ -511,6 +882,29 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
 <script>
   let activeContractData = null;
+
+  function formatIdr(val) {
+    if (typeof Kopsera !== 'undefined' && Kopsera.formatRupiah) {
+      return Kopsera.formatRupiah(val);
+    }
+    return 'Rp ' + Math.round(Number(val) || 0).toLocaleString('id-ID');
+  }
+
+  function openRfqModal(id) {
+    if (typeof Kopsera !== 'undefined' && Kopsera.openModal) {
+      Kopsera.openModal(id);
+    } else {
+      document.getElementById(id).classList.add('open');
+    }
+  }
+
+  function closeRfqModal(id) {
+    if (typeof Kopsera !== 'undefined' && Kopsera.closeModal) {
+      Kopsera.closeModal(id);
+    } else {
+      document.getElementById(id).classList.remove('open');
+    }
+  }
 
   function toggleCollarInputs() {
     const scheme = document.getElementById('lock_pricing_scheme').value;
@@ -527,12 +921,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
     const grossTotal = buyerPrice * activeContractData.total_qty;
 
     const elPrimer = document.getElementById('prev_primer_unit');
-    elPrimer.textContent = Kopsera.formatRupiah(netPrimer) + ' / ' + activeContractData.unit;
+    elPrimer.textContent = formatIdr(netPrimer) + ' / ' + activeContractData.unit;
     elPrimer.style.color = (activeContractData.min_primer_hpp > 0 && netPrimer < activeContractData.min_primer_hpp)
       ? 'var(--danger-text)'
-      : 'var(--brand-primary)';
+      : 'var(--kp-forest-800)';
 
-    document.getElementById('prev_gross_total').textContent = Kopsera.formatRupiah(grossTotal);
+    document.getElementById('prev_gross_total').textContent = formatIdr(grossTotal);
   }
 
   function openLockContractModal(data) {
@@ -542,7 +936,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
     document.getElementById('lock_unit_lbl').textContent = data.unit;
     document.getElementById('lock_buyer_price').value = data.buyer_price;
     document.getElementById('prev_min_hpp').textContent = data.min_primer_hpp > 0
-      ? Kopsera.formatRupiah(data.min_primer_hpp) + ' / ' + data.unit
+      ? formatIdr(data.min_primer_hpp) + ' / ' + data.unit
       : 'Mengikuti HPP Batch';
 
     const terminInput = document.getElementById('lock_termin_count');
@@ -560,7 +954,114 @@ require_once dirname(__DIR__) . '/includes/header.php';
     document.getElementById('lock_reason').value = '';
     toggleCollarInputs();
     recalcContractPreview();
-    Kopsera.openModal('modalLockContract');
+    openRfqModal('modalLockContract');
   }
+
+  function openRejectRfqModal(id, contractNumber) {
+    document.getElementById('rejectRfqTitle').textContent = 'Tolak RFQ ' + contractNumber;
+    document.getElementById('rej_contract_id').value = id;
+    document.getElementById('rej_reason').value = '';
+    openRfqModal('modalRejectRfq');
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    const table = document.getElementById('contractsTable');
+    if (!table) return;
+
+    const allRows = Array.from(table.querySelectorAll('tbody tr:not([data-empty-row="true"])'));
+    const noMatchRow = document.getElementById('rfqNoMatchRow');
+    const searchInput = document.getElementById('rfqSearchInput');
+    const bar = document.getElementById('rfqPaginationBar');
+    const info = document.getElementById('rfqPaginationInfo');
+    const controls = document.getElementById('rfqPaginationControls');
+
+    if (allRows.length === 0) return;
+
+    const PER_PAGE = 5;
+    let currentPage = 1;
+    let filteredRows = allRows.slice();
+
+    function renderRfqPage(page) {
+      const total = filteredRows.length;
+      const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+      currentPage = Math.min(Math.max(1, page), totalPages);
+
+      allRows.forEach(function (row) {
+        row.style.display = 'none';
+      });
+
+      if (total === 0) {
+        if (noMatchRow) noMatchRow.style.display = '';
+        bar.style.display = 'none';
+        return;
+      }
+
+      if (noMatchRow) noMatchRow.style.display = 'none';
+      const start = (currentPage - 1) * PER_PAGE;
+      const end = start + PER_PAGE;
+
+      filteredRows.slice(start, end).forEach(function (row) {
+        row.style.display = '';
+      });
+
+      if (total <= PER_PAGE) {
+        bar.style.display = 'none';
+        return;
+      }
+
+      bar.style.display = 'flex';
+      info.innerHTML =
+        'Menampilkan <strong>' + (start + 1) + '&ndash;' + Math.min(end, total) +
+        '</strong> dari <strong>' + total +
+        '</strong> dokumen (Halaman <strong>' + currentPage + '</strong> dari ' + totalPages + ')';
+
+      controls.innerHTML = '';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'kp-page-btn';
+      prevBtn.innerHTML = '&lsaquo;';
+      prevBtn.disabled = currentPage === 1;
+      prevBtn.addEventListener('click', function () {
+        if (currentPage > 1) renderRfqPage(currentPage - 1);
+      });
+      controls.appendChild(prevBtn);
+
+      for (let i = 1; i <= totalPages; i++) {
+        const numBtn = document.createElement('button');
+        numBtn.type = 'button';
+        numBtn.className = 'kp-page-btn' + (i === currentPage ? ' active' : '');
+        numBtn.textContent = String(i);
+        numBtn.addEventListener('click', function () {
+          renderRfqPage(i);
+        });
+        controls.appendChild(numBtn);
+      }
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'kp-page-btn';
+      nextBtn.innerHTML = '&rsaquo;';
+      nextBtn.disabled = currentPage === totalPages;
+      nextBtn.addEventListener('click', function () {
+        if (currentPage < totalPages) renderRfqPage(currentPage + 1);
+      });
+      controls.appendChild(nextBtn);
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener('input', function () {
+        const q = searchInput.value.trim().toLowerCase();
+        filteredRows = q === ''
+          ? allRows.slice()
+          : allRows.filter(function (row) {
+              return (row.getAttribute('data-search') || '').includes(q);
+            });
+        renderRfqPage(1);
+      });
+    }
+
+    renderRfqPage(1);
+  });
 </script>
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>

@@ -376,12 +376,441 @@ $issuedBasts = $db->query("
     LIMIT 20
 ")->fetchAll();
 
+// Statistik Ringkas KPI QC & BAST
+$totalQueueCount = count($qcQueue);
+$gateInPendingCount = 0;
+$finalBastPendingCount = 0;
+foreach ($qcQueue as $qItem) {
+    if ($qItem['delivery_mode'] === 'SEKUNDER_WAREHOUSE' && (int) $qItem['has_gate_in'] === 0) {
+        $gateInPendingCount++;
+    } else {
+        $finalBastPendingCount++;
+    }
+}
+$totalIssuedCount = count($issuedBasts);
+
 require_once dirname(__DIR__) . '/includes/header.php';
 ?>
 <style>
+  :root {
+    --kp-forest-950: #0a140e;
+    --kp-forest-900: #0f1d14;
+    --kp-forest-800: #162b1e;
+    --kp-forest-700: #1f3d2b;
+    --kp-lime: #b8dc72;
+    --kp-lime-bright: #ccf085;
+    --kp-lime-soft: rgba(184, 220, 114, 0.16);
+    --kp-canvas: #f5f7f5;
+    --kp-surface: #ffffff;
+    --kp-subtle: #f4f7f5;
+    --kp-border: #e1e8e3;
+    --kp-border-strong: #c8d4cc;
+    --kp-text-main: #101b14;
+    --kp-text-sub: #47584d;
+    --kp-text-muted: #6f8075;
+  }
+
+  /* Sinkronisasi Shell & Sidebar Dark Green + Clean White */
+  body {
+    background-color: var(--kp-canvas);
+    color: var(--kp-text-main);
+  }
+
+  .sidebar {
+    background: linear-gradient(180deg, var(--kp-forest-900) 0%, var(--kp-forest-950) 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    color: #f4f7f4;
+  }
+
+  .sidebar-brand {
+    background: rgba(255, 255, 255, 0.02);
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .brand-mark {
+    background: linear-gradient(135deg, var(--kp-lime) 0%, #7cb832 100%);
+    color: var(--kp-forest-950);
+    box-shadow: 0 4px 12px rgba(184, 220, 114, 0.25);
+  }
+
+  .brand-title { color: #ffffff; }
+  .brand-sub { color: #96ab9d; }
+
+  .sidebar-role-box {
+    background: rgba(184, 220, 114, 0.09);
+    border-color: rgba(184, 220, 114, 0.24);
+  }
+
+  .sidebar-role-tag {
+    background: var(--kp-lime);
+    color: var(--kp-forest-950);
+  }
+
+  .sidebar-entity-name { color: #f3f7f4; }
+  .nav-section-label { color: #7d9485; }
+
+  .nav-link {
+    color: #c5d4c9;
+    border-left: 3px solid transparent;
+  }
+
+  .nav-link:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+  }
+
+  .nav-link.active {
+    background: var(--kp-lime-soft);
+    color: var(--kp-lime);
+    border-left-color: var(--kp-lime);
+    box-shadow: none;
+  }
+
+  .sidebar-footer {
+    background: rgba(0, 0, 0, 0.18);
+    border-top-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .sidebar-footer .btn,
+  .sidebar-footer a {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
+
+  .sidebar-footer .btn:hover,
+  .sidebar-footer a:hover {
+    background: rgba(220, 38, 38, 0.22);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fecaca;
+  }
+
+  .topbar {
+    background: rgba(255, 255, 255, 0.96);
+    border-bottom-color: var(--kp-border);
+  }
+
+  .page-heading {
+    color: var(--kp-forest-900);
+    font-weight: 800;
+  }
+
+  .user-pill {
+    background: #f1f5f2;
+    border-color: var(--kp-border);
+    color: var(--kp-forest-900);
+    white-space: nowrap;
+  }
+
+  /* Tombol & Badge Anti-Potong */
+  .btn-primary {
+    background: var(--kp-forest-800);
+    border-color: var(--kp-forest-800);
+    color: #ffffff;
+    font-weight: 700;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: var(--kp-forest-900);
+  }
+
+  .btn-secondary {
+    background: #ffffff;
+    border-color: var(--kp-border-strong);
+    color: var(--kp-forest-900);
+    font-weight: 700;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: #ecf4ee;
+    border-color: var(--kp-forest-800);
+  }
+
+  .badge {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* KPI Strip */
+  .qc-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.3rem;
+  }
+
+  .qc-kpi-card {
+    background: var(--kp-surface);
+    border: 1px solid var(--kp-border);
+    border-radius: 14px;
+    padding: 1.05rem 1.2rem;
+    box-shadow: 0 3px 12px rgba(15, 29, 20, 0.035);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .qc-kpi-card::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: var(--kp-forest-800);
+  }
+
+  .qc-kpi-card.accent::after {
+    background: var(--kp-lime);
+  }
+
+  .qc-kpi-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--kp-text-muted);
+    margin-bottom: 0.35rem;
+  }
+
+  .qc-kpi-val {
+    font-size: 1.28rem;
+    font-weight: 800;
+    color: var(--kp-forest-900);
+    line-height: 1.25;
+  }
+
+  .qc-kpi-sub {
+    font-size: 0.77rem;
+    color: var(--kp-text-sub);
+    margin-top: 0.25rem;
+  }
+
+  /* Card & Toolbar */
+  .card {
+    background: var(--kp-surface);
+    border: 1px solid var(--kp-border);
+    border-radius: 16px;
+    padding: 1.35rem 1.45rem;
+    margin-bottom: 1.35rem;
+    box-shadow: 0 4px 14px rgba(15, 29, 20, 0.04);
+  }
+
+  .card-title {
+    color: var(--kp-forest-900);
+    font-weight: 800;
+  }
+
+  .qc-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .qc-search-input,
+  .qc-stage-select {
+    height: 38px;
+    padding: 0 0.85rem;
+    border: 1px solid var(--kp-border-strong);
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 0.83rem;
+    background: var(--kp-subtle);
+    color: var(--kp-text-main);
+  }
+
+  .qc-search-input {
+    min-width: 240px;
+  }
+
+  .qc-search-input:focus,
+  .qc-stage-select:focus {
+    outline: none;
+    background: #ffffff;
+    border-color: var(--kp-forest-800);
+    box-shadow: 0 0 0 3px rgba(22, 43, 30, 0.1);
+  }
+
+  /* Tabel Anti-Potong */
+  .table-wrap {
+    border: 1px solid var(--kp-border);
+    border-radius: 12px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table-wrap thead {
+    background: #f7faf8;
+  }
+
+  .table-wrap th {
+    color: var(--kp-forest-800);
+    font-weight: 800;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+    padding: 0.85rem 1rem;
+  }
+
+  .table-wrap td {
+    padding: 0.9rem 1rem;
+    vertical-align: top;
+    line-height: 1.48;
+  }
+
+  .lot-code-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.62rem;
+    border-radius: 999px;
+    background: var(--kp-forest-800);
+    color: var(--kp-lime);
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    margin-bottom: 0.28rem;
+  }
+
+  .col-nowrap {
+    white-space: nowrap;
+  }
+
+  .col-entity {
+    min-width: 195px;
+  }
+
+  .col-product {
+    min-width: 205px;
+  }
+
+  .col-metrics {
+    min-width: 235px;
+    white-space: nowrap;
+  }
+
   .qc-summary-pill {
     font-size: 0.81rem;
-    color: var(--text-secondary);
+    color: var(--kp-text-sub);
+    line-height: 1.52;
+  }
+
+  .proof-link-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.32rem;
+    padding: 0.18rem 0.58rem;
+    border-radius: 8px;
+    background: #eef5f0;
+    border: 1px solid #c9ddcf;
+    color: var(--kp-forest-800);
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .proof-link-pill:hover {
+    background: var(--kp-forest-800);
+    color: #ffffff;
+    border-color: var(--kp-forest-800);
+  }
+
+  /* Box Info & Preview Modal */
+  .modal-summary-box {
+    background: #f2f8f4;
+    border: 1px solid #cde2d3;
+    border-radius: 12px;
+    padding: 0.85rem 1rem;
+    margin-bottom: 1rem;
+    font-size: 0.83rem;
+    line-height: 1.55;
+    color: var(--kp-forest-900);
+  }
+
+  .shrinkage-readonly {
+    background: #f4f7f5 !important;
+    border-color: #d3dfd7 !important;
+    color: var(--kp-forest-900) !important;
+    font-weight: 700;
+  }
+
+  /* Pagination Bar (1, 2, 3, dst.) */
+  .kp-pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    padding: 0.78rem 1rem;
+    background: #f8faf8;
+    border-top: 1px solid var(--kp-border);
+  }
+
+  .kp-pagination-info {
+    font-size: 0.79rem;
+    color: var(--kp-text-muted);
+    font-weight: 500;
+  }
+
+  .kp-pagination-info strong {
+    color: var(--kp-forest-900);
+  }
+
+  .kp-pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .kp-page-btn {
+    min-width: 33px;
+    height: 33px;
+    padding: 0 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--kp-border-strong);
+    background: #ffffff;
+    color: var(--kp-text-main);
+    font-family: inherit;
+    font-size: 0.79rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+
+  .kp-page-btn:hover:not(:disabled) {
+    border-color: var(--kp-forest-800);
+    background: #ecf4ee;
+    color: var(--kp-forest-900);
+  }
+
+  .kp-page-btn.active {
+    background: var(--kp-forest-800);
+    color: #ffffff;
+    border-color: var(--kp-forest-800);
+    box-shadow: 0 3px 8px rgba(15, 29, 20, 0.18);
+  }
+
+  .kp-page-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  @media (max-width: 640px) {
+    .qc-toolbar-right,
+    .qc-search-input,
+    .qc-stage-select {
+      width: 100%;
+    }
   }
 </style>
 
@@ -392,13 +821,47 @@ require_once dirname(__DIR__) . '/includes/header.php';
   <div class="alert alert-danger"><?= e($flashError) ?></div>
 <?php endif; ?>
 
+<div class="qc-kpi-grid">
+  <div class="qc-kpi-card">
+    <div class="qc-kpi-label">Total Antrean QC / BAST</div>
+    <div class="qc-kpi-val"><?= number_format($totalQueueCount, 0, ',', '.') ?> Lot</div>
+    <div class="qc-kpi-sub">Lot pengiriman aktif menunggu verifikasi</div>
+  </div>
+  <div class="qc-kpi-card accent">
+    <div class="qc-kpi-label">Siap BAST Akhir Buyer</div>
+    <div class="qc-kpi-val"><?= number_format($finalBastPendingCount, 0, ',', '.') ?> Lot</div>
+    <div class="qc-kpi-sub">Tahap BUYER_FINAL_BAST (memicu invoice)</div>
+  </div>
+  <div class="qc-kpi-card">
+    <div class="qc-kpi-label">Menunggu Gate-In Gudang</div>
+    <div class="qc-kpi-val"><?= number_format($gateInPendingCount, 0, ',', '.') ?> Lot</div>
+    <div class="qc-kpi-sub">Tahap SEKUNDER_GATE_IN Hub Garut</div>
+  </div>
+  <div class="qc-kpi-card accent">
+    <div class="qc-kpi-label">Dokumen QC &amp; BAST Terbit</div>
+    <div class="qc-kpi-val"><?= number_format($totalIssuedCount, 0, ',', '.') ?> Dokumen</div>
+    <div class="qc-kpi-sub">Tersimpan dengan jejak audit &amp; timbangan</div>
+  </div>
+</div>
+
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title">Antrean Kedatangan Barang &amp; Pemeriksaan QC / BAST</h2>
-    <span class="badge badge-warning"><?= count($qcQueue) ?> Lot Menunggu BAST</span>
+    <div>
+      <h2 class="card-title">Antrean Kedatangan Barang &amp; Pemeriksaan QC / BAST</h2>
+      <p class="card-subtitle">Verifikasi berat timbangan lolos QC, catat susut alami/reject, dan terbitkan berita acara serah terima</p>
+    </div>
+    <div class="qc-toolbar-right">
+      <input type="text" id="queueSearchInput" class="qc-search-input" placeholder="Cari kode lot, kontrak, Primer, Buyer, atau produk...">
+      <select id="queueStageFilter" class="qc-stage-select">
+        <option value="">Semua Tahap Prioritas</option>
+        <option value="BUYER_FINAL_BAST">BUYER_FINAL_BAST</option>
+        <option value="SEKUNDER_GATE_IN">SEKUNDER_GATE_IN</option>
+      </select>
+      <span class="badge badge-warning"><?= $totalQueueCount ?> Lot Menunggu BAST</span>
+    </div>
   </div>
   <div class="table-wrap">
-    <table>
+    <table id="qcQueueTable">
       <thead>
         <tr>
           <th>Kode Lot &amp; Kontrak</th>
@@ -412,8 +875,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </thead>
       <tbody>
         <?php if (empty($qcQueue)): ?>
-          <tr>
-            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">
+          <tr data-empty-row="true">
+            <td colspan="7" style="text-align: center; color: var(--kp-text-muted); padding: 1.75rem;">
               Tidak ada lot pengiriman yang menunggu pemeriksaan QC / BAST saat ini.
             </td>
           </tr>
@@ -423,60 +886,95 @@ require_once dirname(__DIR__) . '/includes/header.php';
               $defaultStage = ($q['delivery_mode'] === 'SEKUNDER_WAREHOUSE' && (int) $q['has_gate_in'] === 0)
                   ? 'SEKUNDER_GATE_IN'
                   : 'BUYER_FINAL_BAST';
+              $queueSearch = strtolower(
+                  ($q['allocation_lot_code'] ?? '') . ' ' .
+                  ($q['contract_number'] ?? '') . ' ' .
+                  ($q['primer_name'] ?? '') . ' ' .
+                  ($q['buyer_name'] ?? '') . ' ' .
+                  ($q['product_name'] ?? '')
+              );
             ?>
-            <tr>
-              <td>
-                <strong><?= e($q['allocation_lot_code']) ?></strong><br>
-                <small style="color: var(--text-muted);"><?= e($q['contract_number']) ?></small>
+            <tr data-search="<?= e($queueSearch) ?>" data-stage="<?= e($defaultStage) ?>">
+              <td class="col-nowrap">
+                <span class="lot-code-pill"><?= e($q['allocation_lot_code']) ?></span><br>
+                <small style="color: var(--kp-text-muted); font-weight: 600;"><?= e($q['contract_number']) ?></small>
               </td>
-              <td><?= e($q['primer_name']) ?></td>
-              <td><?= e($q['buyer_name']) ?></td>
-              <td>
-                <strong><?= e($q['product_name']) ?></strong><br>
-                Komitmen: <strong><?= number_format((float) $q['committed_qty'], 2, ',', '.') ?> <?= e($q['unit']) ?></strong>
-                (Grade: <?= e($q['selected_grade']) ?>)
+              <td class="col-entity">
+                <strong style="color: var(--kp-forest-900);"><?= e($q['primer_name']) ?></strong>
               </td>
-              <td class="qc-summary-pill">
-                Mode: <strong><?= e($q['delivery_mode']) ?></strong><br>
-                H-2: <?= e($q['h2_checkin_status']) ?> | Kirim: <?= e($q['delivery_date']) ?>
+              <td class="col-entity">
+                <strong style="color: var(--kp-forest-900);"><?= e($q['buyer_name']) ?></strong>
               </td>
-              <td>
+              <td class="col-product">
+                <strong style="color: var(--kp-forest-900);"><?= e($q['product_name']) ?></strong>
+                <span class="badge badge-neutral" style="margin-left: 0.25rem;">Grade: <?= e($q['selected_grade']) ?></span><br>
+                <span style="font-size: 0.82rem; color: var(--kp-text-sub);">
+                  Komitmen: <strong style="color: var(--kp-forest-800);"><?= number_format((float) $q['committed_qty'], 2, ',', '.') ?> <?= e($q['unit']) ?></strong>
+                </span>
+              </td>
+              <td class="col-nowrap qc-summary-pill">
+                Mode: <strong style="color: var(--kp-forest-900);"><?= e($q['delivery_mode']) ?></strong><br>
+                H-2: <strong><?= e($q['h2_checkin_status']) ?></strong> &bull; Kirim: <strong><?= e($q['delivery_date']) ?></strong>
+              </td>
+              <td class="col-nowrap">
                 <span class="badge badge-info"><?= e($q['status']) ?></span>
                 <?php if ((int) $q['has_gate_in'] > 0): ?>
-                  <br><small style="color: var(--brand-primary);">Gate-In QC Selesai</small>
+                  <br><small style="color: var(--kp-forest-800); font-weight: 700;">Gate-In QC Selesai</small>
                 <?php endif; ?>
               </td>
-              <td>
+              <td class="col-nowrap">
                 <button
                   type="button"
                   class="btn btn-primary btn-sm"
                   onclick='openQcModal(<?= json_encode([
-                      "allocation_id"   => (int) $q["id"],
-                      "lot_code"        => $q["allocation_lot_code"],
-                      "primer_name"     => $q["primer_name"],
-                      "product_name"    => $q["product_name"],
-                      "unit"            => $q["unit"],
-                      "committed_qty"   => (float) $q["committed_qty"],
-                      "selected_grade"  => $q["selected_grade"],
-                      "default_stage"   => $defaultStage,
+                      "allocation_id"  => (int) $q["id"],
+                      "lot_code"       => $q["allocation_lot_code"],
+                      "primer_name"    => $q["primer_name"],
+                      "buyer_name"     => $q["buyer_name"],
+                      "product_name"   => $q["product_name"],
+                      "unit"           => $q["unit"],
+                      "committed_qty"  => (float) $q["committed_qty"],
+                      "selected_grade" => $q["selected_grade"],
+                      "default_stage"  => $defaultStage,
                   ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
                   Input QC &amp; Terbitkan BAST
                 </button>
               </td>
             </tr>
           <?php endforeach; ?>
+          <tr id="queueNoMatchRow" data-empty-row="true" style="display: none;">
+            <td colspan="7" style="text-align: center; color: var(--kp-text-muted); padding: 1.5rem;">
+              Tidak ada lot antrean QC / BAST yang sesuai dengan pencarian atau filter tahap Anda.
+            </td>
+          </tr>
         <?php endif; ?>
       </tbody>
     </table>
+    <div id="queuePaginationBar" class="kp-pagination-bar" style="display: none;">
+      <div id="queuePaginationInfo" class="kp-pagination-info"></div>
+      <div id="queuePaginationControls" class="kp-pagination-controls"></div>
+    </div>
   </div>
 </div>
 
 <div class="card">
   <div class="card-header">
-    <h2 class="card-title">Riwayat Dokumen QC Gate-In &amp; BAST Terbit</h2>
+    <div>
+      <h2 class="card-title">Riwayat Dokumen QC Gate-In &amp; BAST Terbit</h2>
+      <p class="card-subtitle">Arsip resmi berita acara serah terima, selisih susut alami, dan bukti foto timbangan</p>
+    </div>
+    <div class="qc-toolbar-right">
+      <input type="text" id="bastSearchInput" class="qc-search-input" placeholder="Cari No. BAST, lot, Primer, Buyer, atau produk...">
+      <select id="bastStageFilter" class="qc-stage-select">
+        <option value="">Semua Jenis Dokumen</option>
+        <option value="BUYER_FINAL_BAST">BUYER_FINAL_BAST</option>
+        <option value="SEKUNDER_GATE_IN">SEKUNDER_GATE_IN</option>
+      </select>
+      <span class="badge badge-neutral">Total: <?= $totalIssuedCount ?> Dokumen</span>
+    </div>
   </div>
   <div class="table-wrap">
-    <table>
+    <table id="issuedBastsTable">
       <thead>
         <tr>
           <th>Nomor Dokumen &amp; Tahap</th>
@@ -488,49 +986,71 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </thead>
       <tbody>
         <?php if (empty($issuedBasts)): ?>
-          <tr>
-            <td colspan="5" style="text-align: center; color: var(--text-muted);">Belum ada dokumen QC / BAST yang diterbitkan.</td>
+          <tr data-empty-row="true">
+            <td colspan="5" style="text-align: center; color: var(--kp-text-muted); padding: 1.75rem;">
+              Belum ada dokumen QC / BAST yang diterbitkan.
+            </td>
           </tr>
         <?php else: ?>
           <?php foreach ($issuedBasts as $b): ?>
-            <tr>
-              <td>
-                <strong><?= e($b['bast_doc_number']) ?></strong><br>
+            <?php
+              $bastSearch = strtolower(
+                  ($b['bast_doc_number'] ?? '') . ' ' .
+                  ($b['allocation_lot_code'] ?? '') . ' ' .
+                  ($b['primer_name'] ?? '') . ' ' .
+                  ($b['buyer_name'] ?? '') . ' ' .
+                  ($b['product_name'] ?? '') . ' ' .
+                  ($b['verifier_name'] ?? '')
+              );
+            ?>
+            <tr data-search="<?= e($bastSearch) ?>" data-stage="<?= e($b['stage']) ?>">
+              <td class="col-nowrap">
+                <span class="lot-code-pill"><?= e($b['bast_doc_number']) ?></span><br>
                 <span class="badge <?= $b['stage'] === 'BUYER_FINAL_BAST' ? 'badge-success' : 'badge-info' ?>">
                   <?= e($b['stage']) ?>
                 </span>
               </td>
-              <td>
-                Dari: <strong><?= e($b['primer_name']) ?></strong><br>
-                Ke: <?= e($b['buyer_name']) ?>
+              <td class="col-entity">
+                Dari: <strong style="color: var(--kp-forest-900);"><?= e($b['primer_name']) ?></strong><br>
+                <span style="font-size: 0.82rem; color: var(--kp-text-sub);">Ke: <strong><?= e($b['buyer_name']) ?></strong></span>
               </td>
-              <td>
-                <?= e($b['product_name']) ?><br>
-                <small>Lot: <?= e($b['allocation_lot_code']) ?> (Grade <?= e($b['selected_grade']) ?>)</small>
+              <td class="col-product">
+                <strong style="color: var(--kp-forest-900);"><?= e($b['product_name']) ?></strong><br>
+                <small style="color: var(--kp-text-muted);">Lot: <?= e($b['allocation_lot_code']) ?> (Grade <?= e($b['selected_grade']) ?>)</small>
               </td>
-              <td class="qc-summary-pill">
-                Kirim: <?= number_format((float) $b['sent_qty'], 2, ',', '.') ?> <?= e($b['unit']) ?> &bull;
-                Lolos Bersih: <strong style="color: var(--brand-primary);"><?= number_format((float) $b['accepted_net_qty'], 2, ',', '.') ?> <?= e($b['unit']) ?></strong><br>
-                Reject: <?= number_format((float) $b['rejected_qty'], 2, ',', '.') ?> | Susut Alami: <?= number_format((float) $b['natural_shrinkage_qty'], 2, ',', '.') ?>
+              <td class="col-metrics qc-summary-pill">
+                Kirim: <strong><?= number_format((float) $b['sent_qty'], 2, ',', '.') ?> <?= e($b['unit']) ?></strong> &bull;
+                Lolos Bersih: <strong style="color: var(--kp-forest-800);"><?= number_format((float) $b['accepted_net_qty'], 2, ',', '.') ?> <?= e($b['unit']) ?></strong><br>
+                Reject: <strong><?= number_format((float) $b['rejected_qty'], 2, ',', '.') ?></strong> |
+                Susut Alami: <strong><?= number_format((float) $b['natural_shrinkage_qty'], 2, ',', '.') ?></strong>
                 <?php if (!empty($b['proof_photo']) && $b['proof_photo'] !== '-'): ?>
-                  <br><a href="<?= e(BASE_URL . '/' . $b['proof_photo']) ?>" target="_blank" rel="noopener">Lihat Bukti Foto QC</a>
+                  <br><a href="<?= e(BASE_URL . '/' . $b['proof_photo']) ?>" target="_blank" rel="noopener" class="proof-link-pill">Lihat Bukti Foto QC</a>
                 <?php endif; ?>
               </td>
-              <td>
-                <?= e($b['verifier_name']) ?><br>
-                <small style="color: var(--text-muted);"><?= e($b['verified_at']) ?></small>
+              <td class="col-nowrap">
+                <strong style="color: var(--kp-forest-900);"><?= e($b['verifier_name']) ?></strong><br>
+                <small style="color: var(--kp-text-muted);"><?= e($b['verified_at']) ?></small>
               </td>
             </tr>
           <?php endforeach; ?>
+          <tr id="bastNoMatchRow" data-empty-row="true" style="display: none;">
+            <td colspan="5" style="text-align: center; color: var(--kp-text-muted); padding: 1.5rem;">
+              Tidak ada riwayat dokumen QC / BAST yang sesuai dengan pencarian atau filter jenis dokumen Anda.
+            </td>
+          </tr>
         <?php endif; ?>
       </tbody>
     </table>
+    <div id="bastPaginationBar" class="kp-pagination-bar" style="display: none;">
+      <div id="bastPaginationInfo" class="kp-pagination-info"></div>
+      <div id="bastPaginationControls" class="kp-pagination-controls"></div>
+    </div>
   </div>
 </div>
 
 <!-- Modal Input Hasil QC & Terbitkan BAST -->
 <div id="modalRecordQc" class="modal-backdrop">
-  <div class="modal-box" style="max-width: 580px;">
+  <div class="modal-box" style="max-width: 590px;">
     <div class="modal-header">
       <h3 class="card-title" id="qcModalTitle">Input Pemeriksaan QC &amp; BAST</h3>
       <button type="button" class="btn btn-secondary btn-sm" onclick="closeQcModal()">Tutup</button>
@@ -539,6 +1059,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
       <?= csrfField() ?>
       <input type="hidden" name="form_action" value="record_qc_bast">
       <input type="hidden" name="allocation_id" id="qc_allocation_id">
+
+      <div class="modal-summary-box" id="qcLotSummary"></div>
 
       <div class="form-group">
         <label class="form-label">Tahapan Dokumen QC / BAST</label>
@@ -561,11 +1083,11 @@ require_once dirname(__DIR__) . '/includes/header.php';
 
       <div class="form-group">
         <label class="form-label">Estimasi Susut Alami Otomatis (Komitmen - Lolos - Reject)</label>
-        <input type="text" id="qc_shrinkage_preview" class="form-control" readonly style="background: var(--bg-subtle);">
+        <input type="text" id="qc_shrinkage_preview" class="form-control shrinkage-readonly" readonly>
       </div>
 
       <div class="form-group">
-        <label class="form-label">Foto Bukti Timbangan / Mutu Barang (Opsional, JPG/PNG/PDF)</label>
+        <label class="form-label">Foto Bukti Timbangan / Mutu Barang (Opsional, JPG/PNG/WEBP/PDF)</label>
         <input type="file" name="qc_photo" class="form-control" accept=".jpg,.jpeg,.png,.webp,.pdf">
       </div>
 
@@ -604,6 +1126,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
     document.getElementById('qc_acc_lbl').textContent = 'Volume Lolos QC Bersih (' + currentUnitLabel + ')';
     document.getElementById('qc_accepted_qty').value = currentCommittedQty.toFixed(2);
     document.getElementById('qc_rejected_qty').value = '0.00';
+
+    document.getElementById('qcLotSummary').innerHTML =
+      'Koperasi Primer: <strong>' + data.primer_name + '</strong> &rarr; Buyer: <strong>' + (data.buyer_name || '-') + '</strong><br>' +
+      'Komoditas &amp; Grade: <strong>' + data.product_name + ' (' + data.selected_grade + ')</strong><br>' +
+      'Volume Komitmen Lot: <strong>' + currentCommittedQty.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + currentUnitLabel + '</strong>';
+
     syncQcShrinkage();
 
     if (typeof Kopsera !== 'undefined' && Kopsera.openModal) {
@@ -620,5 +1148,135 @@ require_once dirname(__DIR__) . '/includes/header.php';
       document.getElementById('modalRecordQc').classList.remove('open');
     }
   }
+
+  function initFilterableTable(config) {
+    const table = document.getElementById(config.tableId);
+    if (!table) return;
+
+    const allRows = Array.from(table.querySelectorAll('tbody tr:not([data-empty-row="true"])'));
+    const noMatchRow = document.getElementById(config.noMatchRowId);
+    const searchInput = document.getElementById(config.searchInputId);
+    const stageFilter = document.getElementById(config.stageFilterId);
+    const bar = document.getElementById(config.barId);
+    const info = document.getElementById(config.infoId);
+    const controls = document.getElementById(config.controlsId);
+
+    if (allRows.length === 0) return;
+
+    const PER_PAGE = config.perPage || 5;
+    let currentPage = 1;
+    let filteredRows = allRows.slice();
+
+    function applyFilters() {
+      const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+      const st = stageFilter ? stageFilter.value : '';
+
+      filteredRows = allRows.filter(function (row) {
+        const matchText = q === '' || (row.getAttribute('data-search') || '').includes(q);
+        const matchStage = st === '' || (row.getAttribute('data-stage') || '') === st;
+        return matchText && matchStage;
+      });
+      renderPage(1);
+    }
+
+    function renderPage(page) {
+      const total = filteredRows.length;
+      const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+      currentPage = Math.min(Math.max(1, page), totalPages);
+
+      allRows.forEach(function (row) {
+        row.style.display = 'none';
+      });
+
+      if (total === 0) {
+        if (noMatchRow) noMatchRow.style.display = '';
+        if (bar) bar.style.display = 'none';
+        return;
+      }
+
+      if (noMatchRow) noMatchRow.style.display = 'none';
+      const start = (currentPage - 1) * PER_PAGE;
+      const end = start + PER_PAGE;
+
+      filteredRows.slice(start, end).forEach(function (row) {
+        row.style.display = '';
+      });
+
+      if (total <= PER_PAGE) {
+        if (bar) bar.style.display = 'none';
+        return;
+      }
+
+      bar.style.display = 'flex';
+      info.innerHTML =
+        'Menampilkan <strong>' + (start + 1) + '&ndash;' + Math.min(end, total) +
+        '</strong> dari <strong>' + total +
+        '</strong> ' + config.entityLabel + ' (Halaman <strong>' + currentPage + '</strong> dari ' + totalPages + ')';
+
+      controls.innerHTML = '';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'kp-page-btn';
+      prevBtn.innerHTML = '&lsaquo;';
+      prevBtn.disabled = currentPage === 1;
+      prevBtn.addEventListener('click', function () {
+        if (currentPage > 1) renderPage(currentPage - 1);
+      });
+      controls.appendChild(prevBtn);
+
+      for (let i = 1; i <= totalPages; i++) {
+        const numBtn = document.createElement('button');
+        numBtn.type = 'button';
+        numBtn.className = 'kp-page-btn' + (i === currentPage ? ' active' : '');
+        numBtn.textContent = String(i);
+        numBtn.addEventListener('click', function () {
+          renderPage(i);
+        });
+        controls.appendChild(numBtn);
+      }
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'kp-page-btn';
+      nextBtn.innerHTML = '&rsaquo;';
+      nextBtn.disabled = currentPage === totalPages;
+      nextBtn.addEventListener('click', function () {
+        if (currentPage < totalPages) renderPage(currentPage + 1);
+      });
+      controls.appendChild(nextBtn);
+    }
+
+    if (searchInput) searchInput.addEventListener('input', applyFilters);
+    if (stageFilter) stageFilter.addEventListener('change', applyFilters);
+
+    renderPage(1);
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    initFilterableTable({
+      tableId: 'qcQueueTable',
+      noMatchRowId: 'queueNoMatchRow',
+      searchInputId: 'queueSearchInput',
+      stageFilterId: 'queueStageFilter',
+      barId: 'queuePaginationBar',
+      infoId: 'queuePaginationInfo',
+      controlsId: 'queuePaginationControls',
+      perPage: 5,
+      entityLabel: 'lot antrean QC'
+    });
+
+    initFilterableTable({
+      tableId: 'issuedBastsTable',
+      noMatchRowId: 'bastNoMatchRow',
+      searchInputId: 'bastSearchInput',
+      stageFilterId: 'bastStageFilter',
+      barId: 'bastPaginationBar',
+      infoId: 'bastPaginationInfo',
+      controlsId: 'bastPaginationControls',
+      perPage: 5,
+      entityLabel: 'dokumen BAST'
+    });
+  });
 </script>
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>

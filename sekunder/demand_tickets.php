@@ -338,50 +338,531 @@ if (!empty($tickets)) {
     }
 }
 
+// Ringkasan KPI Operasional Tiket & Moderasi Alokasi
+$totalTickets = count($tickets);
+$openQuotaTickets = 0;
+$totalAllocationsCount = 0;
+$pendingModerationsCount = 0;
+
+foreach ($tickets as $tItem) {
+    $tidItem = (int) $tItem['id'];
+    $remItem = (float) $tItem['remaining_qty'];
+    if ($remItem > 0 && !in_array($tItem['status'], ['QC_COMPLETED', 'SETTLED', 'CANCELLED'], true)) {
+        $openQuotaTickets++;
+    }
+    foreach ($allocsByTicket[$tidItem] ?? [] as $alItem) {
+        $totalAllocationsCount++;
+        if (in_array($alItem['status'], ['LOCKED_BY_PRIMER', 'STANDBY_QUEUE'], true)) {
+            $pendingModerationsCount++;
+        }
+    }
+}
+
 require_once dirname(__DIR__) . '/includes/header.php';
 ?>
 <style>
-  .ticket-card {
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-md);
-    padding: 1.25rem;
-    margin-bottom: 1.25rem;
-    box-shadow: var(--shadow-xs);
+  :root {
+    --kp-forest-950: #0a140e;
+    --kp-forest-900: #0f1d14;
+    --kp-forest-800: #162b1e;
+    --kp-forest-700: #1f3d2b;
+    --kp-lime: #b8dc72;
+    --kp-lime-bright: #ccf085;
+    --kp-lime-soft: rgba(184, 220, 114, 0.16);
+    --kp-canvas: #f5f7f5;
+    --kp-surface: #ffffff;
+    --kp-subtle: #f4f7f5;
+    --kp-border: #e1e8e3;
+    --kp-border-strong: #c8d4cc;
+    --kp-text-main: #101b14;
+    --kp-text-sub: #47584d;
+    --kp-text-muted: #6f8075;
   }
+
+  /* Sinkronisasi Shell & Sidebar Dark Green + Clean White */
+  body {
+    background-color: var(--kp-canvas);
+    color: var(--kp-text-main);
+  }
+
+  .sidebar {
+    background: linear-gradient(180deg, var(--kp-forest-900) 0%, var(--kp-forest-950) 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    color: #f4f7f4;
+  }
+
+  .sidebar-brand {
+    background: rgba(255, 255, 255, 0.02);
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .brand-mark {
+    background: linear-gradient(135deg, var(--kp-lime) 0%, #7cb832 100%);
+    color: var(--kp-forest-950);
+    box-shadow: 0 4px 12px rgba(184, 220, 114, 0.25);
+  }
+
+  .brand-title { color: #ffffff; }
+  .brand-sub { color: #96ab9d; }
+
+  .sidebar-role-box {
+    background: rgba(184, 220, 114, 0.09);
+    border-color: rgba(184, 220, 114, 0.24);
+  }
+
+  .sidebar-role-tag {
+    background: var(--kp-lime);
+    color: var(--kp-forest-950);
+  }
+
+  .sidebar-entity-name { color: #f3f7f4; }
+  .nav-section-label { color: #7d9485; }
+
+  .nav-link {
+    color: #c5d4c9;
+    border-left: 3px solid transparent;
+  }
+
+  .nav-link:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+  }
+
+  .nav-link.active {
+    background: var(--kp-lime-soft);
+    color: var(--kp-lime);
+    border-left-color: var(--kp-lime);
+    box-shadow: none;
+  }
+
+  .sidebar-footer {
+    background: rgba(0, 0, 0, 0.18);
+    border-top-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .sidebar-footer .btn,
+  .sidebar-footer a {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
+
+  .sidebar-footer .btn:hover,
+  .sidebar-footer a:hover {
+    background: rgba(220, 38, 38, 0.22);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fecaca;
+  }
+
+  .topbar {
+    background: rgba(255, 255, 255, 0.96);
+    border-bottom-color: var(--kp-border);
+  }
+
+  .page-heading {
+    color: var(--kp-forest-900);
+    font-weight: 800;
+  }
+
+  .user-pill {
+    background: #f1f5f2;
+    border-color: var(--kp-border);
+    color: var(--kp-forest-900);
+    white-space: nowrap;
+  }
+
+  /* Tombol & Badge Anti-Potong */
+  .btn-primary {
+    background: var(--kp-forest-800);
+    border-color: var(--kp-forest-800);
+    color: #ffffff;
+    font-weight: 700;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: var(--kp-forest-900);
+  }
+
+  .btn-secondary {
+    background: #ffffff;
+    border-color: var(--kp-border-strong);
+    color: var(--kp-forest-900);
+    font-weight: 700;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: #ecf4ee;
+    border-color: var(--kp-forest-800);
+  }
+
+  .btn-danger {
+    border-radius: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .badge {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* KPI Strip */
+  .dt-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.3rem;
+  }
+
+  .dt-kpi-card {
+    background: var(--kp-surface);
+    border: 1px solid var(--kp-border);
+    border-radius: 14px;
+    padding: 1.05rem 1.2rem;
+    box-shadow: 0 3px 12px rgba(15, 29, 20, 0.035);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .dt-kpi-card::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: var(--kp-forest-800);
+  }
+
+  .dt-kpi-card.accent::after {
+    background: var(--kp-lime);
+  }
+
+  .dt-kpi-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--kp-text-muted);
+    margin-bottom: 0.35rem;
+  }
+
+  .dt-kpi-val {
+    font-size: 1.28rem;
+    font-weight: 800;
+    color: var(--kp-forest-900);
+    line-height: 1.25;
+  }
+
+  .dt-kpi-sub {
+    font-size: 0.77rem;
+    color: var(--kp-text-sub);
+    margin-top: 0.25rem;
+  }
+
+  /* Filter Banner & Toolbar */
+  .kp-filter-banner {
+    background: #f2f8f4;
+    border: 1px solid #cde2d3;
+    border-left: 4px solid var(--kp-forest-800);
+    color: var(--kp-forest-900);
+    border-radius: 12px;
+    padding: 0.85rem 1.15rem;
+    margin-bottom: 1.25rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    font-size: 0.85rem;
+  }
+
+  .dt-toolbar-card {
+    background: var(--kp-surface);
+    border: 1px solid var(--kp-border);
+    border-radius: 16px;
+    padding: 1.15rem 1.35rem;
+    margin-bottom: 1.25rem;
+    box-shadow: 0 4px 14px rgba(15, 29, 20, 0.04);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .dt-toolbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .dt-search-input,
+  .dt-status-select {
+    height: 38px;
+    padding: 0 0.85rem;
+    border: 1px solid var(--kp-border-strong);
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 0.83rem;
+    background: var(--kp-subtle);
+    color: var(--kp-text-main);
+  }
+
+  .dt-search-input {
+    min-width: 245px;
+  }
+
+  .dt-search-input:focus,
+  .dt-status-select:focus {
+    outline: none;
+    background: #ffffff;
+    border-color: var(--kp-forest-800);
+    box-shadow: 0 0 0 3px rgba(22, 43, 30, 0.1);
+  }
+
+  /* Kartu Tiket Permintaan */
+  .ticket-card {
+    background: var(--kp-surface);
+    border: 1px solid var(--kp-border);
+    border-top: 4px solid var(--kp-forest-800);
+    border-radius: 16px;
+    padding: 1.35rem 1.45rem;
+    margin-bottom: 1.35rem;
+    box-shadow: 0 4px 14px rgba(15, 29, 20, 0.04);
+  }
+
   .ticket-head {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 1rem;
     flex-wrap: wrap;
-    padding-bottom: 0.85rem;
-    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 0.95rem;
+    border-bottom: 1px solid var(--kp-border);
   }
+
+  .ticket-code-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.24rem 0.7rem;
+    border-radius: 999px;
+    background: var(--kp-forest-800);
+    color: var(--kp-lime);
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .ticket-title-main {
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: var(--kp-forest-900);
+    line-height: 1.45;
+  }
+
   .ticket-stats {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 0.75rem;
-    margin: 0.85rem 0;
-    padding: 0.75rem;
-    background: var(--bg-subtle);
-    border-radius: var(--radius-sm);
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0.8rem;
+    margin: 1rem 0 1.1rem;
+  }
+
+  .ticket-stat-item {
+    padding: 0.78rem 0.95rem;
+    background: var(--kp-subtle);
+    border: 1px solid var(--kp-border);
+    border-radius: 12px;
+    font-size: 0.84rem;
+    line-height: 1.45;
+  }
+
+  .ticket-stat-label {
+    color: var(--kp-text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    display: block;
+    margin-bottom: 0.22rem;
+  }
+
+  .section-subhead {
     font-size: 0.83rem;
+    font-weight: 800;
+    color: var(--kp-forest-900);
+    margin-bottom: 0.55rem;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
   }
+
+  /* Tabel Alokasi Primer Anti-Potong */
+  .table-wrap {
+    border: 1px solid var(--kp-border);
+    border-radius: 12px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table-wrap thead {
+    background: #f7faf8;
+  }
+
+  .table-wrap th {
+    color: var(--kp-forest-800);
+    font-weight: 800;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+    padding: 0.78rem 0.95rem;
+  }
+
+  .table-wrap td {
+    padding: 0.82rem 0.95rem;
+    vertical-align: middle;
+    line-height: 1.45;
+  }
+
+  .lot-code-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.56rem;
+    border-radius: 8px;
+    background: #eef5f0;
+    border: 1px solid #d1e0d5;
+    color: var(--kp-forest-900);
+    font-size: 0.75rem;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
+  .col-nowrap {
+    white-space: nowrap;
+  }
+
+  .col-primer {
+    min-width: 195px;
+  }
+
+  /* Forum Klarifikasi Teknis */
   .disc-box {
-    margin-top: 1rem;
-    padding: 0.85rem;
-    background: #f8fafc;
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
+    margin-top: 1.1rem;
+    padding: 0.95rem 1.05rem;
+    background: #f7faf8;
+    border: 1px solid var(--kp-border);
+    border-radius: 12px;
   }
+
   .disc-item {
-    padding: 0.45rem 0;
-    border-bottom: 1px dashed var(--border-color);
-    font-size: 0.82rem;
+    padding: 0.55rem 0;
+    border-bottom: 1px dashed #d6e4da;
+    font-size: 0.83rem;
+    line-height: 1.5;
   }
+
   .disc-item:last-of-type {
     border-bottom: none;
+  }
+
+  .disc-form {
+    display: flex;
+    gap: 0.55rem;
+    margin-top: 0.65rem;
+    align-items: center;
+  }
+
+  .disc-form .form-control {
+    background: #ffffff;
+    border-color: var(--kp-border-strong);
+    border-radius: 10px;
+    font-size: 0.83rem;
+  }
+
+  /* Pagination Bar (1, 2, 3, dst.) */
+  .kp-pagination-wrap {
+    background: var(--kp-surface);
+    border: 1px solid var(--kp-border);
+    border-radius: 14px;
+    padding: 0.82rem 1.1rem;
+    margin-top: 0.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    box-shadow: 0 3px 10px rgba(15, 29, 20, 0.03);
+  }
+
+  .kp-pagination-info {
+    font-size: 0.8rem;
+    color: var(--kp-text-muted);
+    font-weight: 500;
+  }
+
+  .kp-pagination-info strong {
+    color: var(--kp-forest-900);
+  }
+
+  .kp-pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .kp-page-btn {
+    min-width: 34px;
+    height: 34px;
+    padding: 0 0.68rem;
+    border-radius: 999px;
+    border: 1px solid var(--kp-border-strong);
+    background: #ffffff;
+    color: var(--kp-text-main);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+
+  .kp-page-btn:hover:not(:disabled) {
+    border-color: var(--kp-forest-800);
+    background: #ecf4ee;
+    color: var(--kp-forest-900);
+  }
+
+  .kp-page-btn.active {
+    background: var(--kp-forest-800);
+    color: #ffffff;
+    border-color: var(--kp-forest-800);
+    box-shadow: 0 3px 8px rgba(15, 29, 20, 0.18);
+  }
+
+  .kp-page-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  @media (max-width: 640px) {
+    .dt-toolbar-controls,
+    .dt-search-input,
+    .dt-status-select {
+      width: 100%;
+    }
+    .disc-form {
+      flex-direction: column;
+      align-items: stretch;
+    }
   }
 </style>
 
@@ -393,171 +874,251 @@ require_once dirname(__DIR__) . '/includes/header.php';
 <?php endif; ?>
 
 <?php if ($filterContractId > 0): ?>
-  <div class="alert alert-info" style="display: flex; justify-content: space-between; align-items: center;">
-    <span>Menampilkan tiket khusus untuk Kontrak ID #<?= $filterContractId ?>.</span>
+  <div class="kp-filter-banner">
+    <div>
+      <strong>Filter Kontrak Aktif:</strong> Menampilkan tiket khusus untuk Kontrak ID <strong>#<?= $filterContractId ?></strong>.
+    </div>
     <a href="<?= e(BASE_URL . '/sekunder/demand_tickets.php') ?>" class="btn btn-secondary btn-sm">Tampilkan Semua Tiket</a>
   </div>
 <?php endif; ?>
 
+<div class="dt-kpi-grid">
+  <div class="dt-kpi-card">
+    <div class="dt-kpi-label">Total Demand Tickets</div>
+    <div class="dt-kpi-val"><?= number_format($totalTickets, 0, ',', '.') ?> Tiket</div>
+    <div class="dt-kpi-sub">Seluruh termin kontrak terbit</div>
+  </div>
+  <div class="dt-kpi-card accent">
+    <div class="dt-kpi-label">Tiket Masih Buka Kuota</div>
+    <div class="dt-kpi-val"><?= number_format($openQuotaTickets, 0, ',', '.') ?> Tiket</div>
+    <div class="dt-kpi-sub">Masih memiliki sisa kuota alokasi</div>
+  </div>
+  <div class="dt-kpi-card">
+    <div class="dt-kpi-label">Total Lot Alokasi Primer</div>
+    <div class="dt-kpi-val"><?= number_format($totalAllocationsCount, 0, ',', '.') ?> Lot</div>
+    <div class="dt-kpi-sub">Klaim mandiri &amp; penugasan Sekunder</div>
+  </div>
+  <div class="dt-kpi-card accent">
+    <div class="dt-kpi-label">Menunggu Persetujuan Lot</div>
+    <div class="dt-kpi-val"><?= number_format($pendingModerationsCount, 0, ',', '.') ?> Lot</div>
+    <div class="dt-kpi-sub">Status LOCKED_BY_PRIMER / STANDBY</div>
+  </div>
+</div>
+
 <?php if (empty($tickets)): ?>
-  <div class="card" style="text-align: center; color: var(--text-muted); padding: 2rem;">
-    Belum ada Demand Ticket yang diterbitkan. Kunci harga kontrak di menu <a href="<?= e(BASE_URL . '/sekunder/rfq_contracts.php') ?>">RFQ &amp; Kontrak Buyer</a> terlebih dahulu.
+  <div class="card" style="text-align: center; color: var(--kp-text-muted); padding: 2.25rem;">
+    Belum ada Demand Ticket yang diterbitkan. Kunci harga kontrak di menu
+    <a href="<?= e(BASE_URL . '/sekunder/rfq_contracts.php') ?>" style="color: var(--kp-forest-800); font-weight: 700;">RFQ &amp; Kontrak Buyer</a> terlebih dahulu.
   </div>
 <?php else: ?>
-  <?php foreach ($tickets as $tk): ?>
-    <?php
-      $tid = (int) $tk['id'];
-      $allocs = $allocsByTicket[$tid] ?? [];
-      $discs = $discByTicket[$tid] ?? [];
-      $remQty = (float) $tk['remaining_qty'];
-    ?>
-    <div class="ticket-card">
-      <div class="ticket-head">
-        <div>
-          <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem;">
-            <strong><?= e($tk['ticket_code']) ?></strong>
-            <span class="badge badge-info"><?= e($tk['status']) ?></span>
-            <span class="badge badge-neutral">Termin #<?= (int) $tk['termin_number'] ?></span>
-            <span class="badge <?= $tk['contract_status'] === 'WAITING_DP' ? 'badge-warning' : 'badge-success' ?>">
-              Kontrak: <?= e($tk['contract_status']) ?>
+  <div class="dt-toolbar-card">
+    <div>
+      <h2 class="card-title" style="margin: 0; font-size: 1rem;">Moderasi Alokasi Kuota &amp; Forum Teknis Tiket</h2>
+      <p class="card-subtitle" style="margin: 0.2rem 0 0;">Setujui klaim Koperasi Primer, lakukan penugasan manual, atau tarik kuota gagal siap H-2</p>
+    </div>
+    <div class="dt-toolbar-controls">
+      <input type="text" id="dtSearchInput" class="dt-search-input" placeholder="Cari kode tiket, komoditas, Buyer, atau Primer...">
+      <select id="dtStatusFilter" class="dt-status-select">
+        <option value="">Semua Status Tiket</option>
+        <option value="OPEN">OPEN</option>
+        <option value="PARTIALLY_ALLOCATED">PARTIALLY_ALLOCATED</option>
+        <option value="FULLY_ALLOCATED">FULLY_ALLOCATED</option>
+        <option value="APPROVED_BY_SEKUNDER">APPROVED_BY_SEKUNDER</option>
+        <option value="IN_DELIVERY">IN_DELIVERY</option>
+        <option value="QC_COMPLETED">QC_COMPLETED</option>
+        <option value="SETTLED">SETTLED</option>
+        <option value="CANCELLED">CANCELLED</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="ticketsContainer">
+    <?php foreach ($tickets as $tk): ?>
+      <?php
+        $tid = (int) $tk['id'];
+        $allocs = $allocsByTicket[$tid] ?? [];
+        $discs = $discByTicket[$tid] ?? [];
+        $remQty = (float) $tk['remaining_qty'];
+
+        $primerNamesJoined = implode(' ', array_map(static fn($a) => ($a['primer_name'] ?? '') . ' ' . ($a['allocation_lot_code'] ?? ''), $allocs));
+        $searchBlob = strtolower(
+            ($tk['ticket_code'] ?? '') . ' ' .
+            ($tk['contract_number'] ?? '') . ' ' .
+            ($tk['product_name'] ?? '') . ' ' .
+            ($tk['buyer_name'] ?? '') . ' ' .
+            ($tk['buyer_masked_code'] ?? '') . ' ' .
+            $primerNamesJoined
+        );
+      ?>
+      <div class="ticket-card" data-ticket-card="true" data-search="<?= e($searchBlob) ?>" data-status="<?= e($tk['status']) ?>">
+        <div class="ticket-head">
+          <div>
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.45rem;">
+              <span class="ticket-code-pill"><?= e($tk['ticket_code']) ?></span>
+              <span class="badge badge-info"><?= e($tk['status']) ?></span>
+              <span class="badge badge-neutral">Termin #<?= (int) $tk['termin_number'] ?></span>
+              <span class="badge <?= $tk['contract_status'] === 'WAITING_DP' ? 'badge-warning' : 'badge-success' ?>">
+                Kontrak: <?= e($tk['contract_status']) ?>
+              </span>
+            </div>
+            <div class="ticket-title-main">
+              <?= e($tk['product_name']) ?> (Grade: <?= e($tk['selected_grade']) ?>) &mdash; Buyer: <?= e($tk['buyer_name']) ?> (<?= e($tk['buyer_masked_code']) ?>)
+            </div>
+          </div>
+          <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <?php if ($remQty > 0 && !in_array($tk['status'], ['QC_COMPLETED', 'SETTLED', 'CANCELLED'], true)): ?>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                onclick='openManualAssignModal(<?= json_encode([
+                    "ticket_id"   => $tid,
+                    "ticket_code" => $tk["ticket_code"],
+                    "rem_qty"     => $remQty,
+                    "unit"        => $tk["unit"],
+                ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
+                + Alokasi Manual ke Primer
+              </button>
+            <?php endif; ?>
+          </div>
+        </div>
+
+        <div class="ticket-stats">
+          <div class="ticket-stat-item">
+            <span class="ticket-stat-label">Tanggal Pengiriman</span>
+            <strong style="color: var(--kp-forest-900);"><?= e($tk['delivery_date']) ?></strong>
+          </div>
+          <div class="ticket-stat-item">
+            <span class="ticket-stat-label">Total Target / Sisa Kuota</span>
+            <strong style="color: var(--kp-forest-900);"><?= number_format((float) $tk['total_qty'], 0, ',', '.') ?> <?= e($tk['unit']) ?></strong>
+            <span style="color: var(--kp-text-sub);">
+              (Sisa: <strong style="color: var(--kp-forest-800);"><?= number_format($remQty, 0, ',', '.') ?> <?= e($tk['unit']) ?></strong>)
             </span>
           </div>
-          <div style="font-size: 0.92rem; font-weight: 600;">
-            <?= e($tk['product_name']) ?> (Grade: <?= e($tk['selected_grade']) ?>) &mdash; Buyer: <?= e($tk['buyer_name']) ?> (<?= e($tk['buyer_masked_code']) ?>)
+          <div class="ticket-stat-item">
+            <span class="ticket-stat-label">Harga Bersih Primer</span>
+            <strong style="color: var(--kp-forest-800);"><?= formatRupiah($tk['primer_unit_price']) ?> / <?= e($tk['unit']) ?></strong>
+          </div>
+          <div class="ticket-stat-item">
+            <span class="ticket-stat-label">Jalur Logistik</span>
+            <strong style="color: var(--kp-forest-900);"><?= e($tk['delivery_mode']) ?></strong>
           </div>
         </div>
-        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-          <?php if ($remQty > 0 && !in_array($tk['status'], ['QC_COMPLETED', 'SETTLED', 'CANCELLED'], true)): ?>
-            <button
-              type="button"
-              class="btn btn-primary btn-sm"
-              onclick='openManualAssignModal(<?= json_encode([
-                  "ticket_id"   => $tid,
-                  "ticket_code" => $tk["ticket_code"],
-                  "rem_qty"     => $remQty,
-                  "unit"        => $tk["unit"],
-              ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
-              + Alokasi Manual ke Primer
-            </button>
-          <?php endif; ?>
-        </div>
-      </div>
 
-      <div class="ticket-stats">
-        <div>
-          <span style="color: var(--text-muted); font-size: 0.74rem; display: block;">Tanggal Pengiriman</span>
-          <strong><?= e($tk['delivery_date']) ?></strong>
+        <div class="section-subhead">
+          <span>Daftar Alokasi Koperasi Primer</span>
+          <span class="badge badge-neutral"><?= count($allocs) ?> Lot</span>
         </div>
-        <div>
-          <span style="color: var(--text-muted); font-size: 0.74rem; display: block;">Total Target / Sisa Kuota</span>
-          <strong><?= number_format((float) $tk['total_qty'], 0, ',', '.') ?> <?= e($tk['unit']) ?></strong>
-          (Sisa: <strong style="color: var(--brand-primary);"><?= number_format($remQty, 0, ',', '.') ?> <?= e($tk['unit']) ?></strong>)
-        </div>
-        <div>
-          <span style="color: var(--text-muted); font-size: 0.74rem; display: block;">Harga Bersih Primer</span>
-          <strong><?= formatRupiah($tk['primer_unit_price']) ?> / <?= e($tk['unit']) ?></strong>
-        </div>
-        <div>
-          <span style="color: var(--text-muted); font-size: 0.74rem; display: block;">Jalur Logistik</span>
-          <strong><?= e($tk['delivery_mode']) ?></strong>
-        </div>
-      </div>
-
-      <div style="font-size: 0.82rem; font-weight: 600; margin-bottom: 0.45rem;">Daftar Alokasi Koperasi Primer (<?= count($allocs) ?>):</div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Kode Lot</th>
-              <th>Koperasi Primer</th>
-              <th>Kuota</th>
-              <th>Sumber</th>
-              <th>H-2 Check-In</th>
-              <th>Status</th>
-              <th>Moderasi</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php if (empty($allocs)): ?>
+        <div class="table-wrap">
+          <table>
+            <thead>
               <tr>
-                <td colspan="7" style="text-align: center; color: var(--text-muted);">Belum ada Primer yang mengklaim atau ditugaskan pada tiket ini.</td>
+                <th>Kode Lot</th>
+                <th>Koperasi Primer</th>
+                <th>Kuota</th>
+                <th>Sumber</th>
+                <th>H-2 Check-In</th>
+                <th>Status</th>
+                <th>Moderasi</th>
               </tr>
-            <?php else: ?>
-              <?php foreach ($allocs as $al): ?>
-                <?php
-                  $sourceLabel = !empty($al['supply_offer_id'])
-                      ? 'Supply-Push #' . (int) $al['supply_offer_id']
-                      : (!empty($al['batch_id']) ? 'Klaim Batch #' . (int) $al['batch_id'] : 'Alokasi Langsung');
-                ?>
+            </thead>
+            <tbody>
+              <?php if (empty($allocs)): ?>
                 <tr>
-                  <td><strong><?= e($al['allocation_lot_code']) ?></strong></td>
-                  <td>
-                    <?= e($al['primer_name']) ?><br>
-                    <small style="color: var(--text-muted);">Skor: <?= number_format((float) $al['reliability_score'], 0) ?>/100</small>
-                  </td>
-                  <td><strong><?= number_format((float) $al['committed_qty'], 0, ',', '.') ?> <?= e($tk['unit']) ?></strong></td>
-                  <td><small><?= e($sourceLabel) ?></small></td>
-                  <td>
-                    <?php if ($al['h2_checkin_status'] === 'CONFIRMED'): ?>
-                      <span class="badge badge-success">Siap (<?= e($al['h2_checkin_at'] ?? '-') ?>)</span>
-                    <?php elseif ($al['h2_checkin_status'] === 'DEFAULTED'): ?>
-                      <span class="badge badge-danger">Default H-2</span>
-                    <?php else: ?>
-                      <span class="badge badge-neutral">Belum Check-In</span>
-                    <?php endif; ?>
-                  </td>
-                  <td><span class="badge badge-info"><?= e($al['status']) ?></span></td>
-                  <td>
-                    <div style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
-                      <?php if (in_array($al['status'], ['LOCKED_BY_PRIMER', 'STANDBY_QUEUE'], true)): ?>
-                        <button
-                          type="button"
-                          class="btn btn-primary btn-sm"
-                          onclick='openApproveAllocModal(<?= (int) $al["id"] ?>, <?= json_encode($al["allocation_lot_code"]) ?>)'>
-                          Setujui
-                        </button>
-                      <?php endif; ?>
-                      <?php if (!in_array($al['status'], ['DELIVERED', 'VETOED', 'REASSIGNED', 'DEFAULTED'], true)): ?>
-                        <button
-                          type="button"
-                          class="btn btn-danger btn-sm"
-                          onclick='openRevokeAllocModal(<?= (int) $al["id"] ?>, <?= json_encode($al["allocation_lot_code"]) ?>)'>
-                          Tarik Kuota
-                        </button>
-                      <?php endif; ?>
-                    </div>
+                  <td colspan="7" style="text-align: center; color: var(--kp-text-muted); padding: 1.25rem;">
+                    Belum ada Primer yang mengklaim atau ditugaskan pada tiket ini.
                   </td>
                 </tr>
-              <?php endforeach; ?>
-            <?php endif; ?>
-          </tbody>
-        </table>
-      </div>
+              <?php else: ?>
+                <?php foreach ($allocs as $al): ?>
+                  <?php
+                    $sourceLabel = !empty($al['supply_offer_id'])
+                        ? 'Supply-Push #' . (int) $al['supply_offer_id']
+                        : (!empty($al['batch_id']) ? 'Klaim Batch #' . (int) $al['batch_id'] : 'Alokasi Langsung');
+                  ?>
+                  <tr>
+                    <td class="col-nowrap"><span class="lot-code-pill"><?= e($al['allocation_lot_code']) ?></span></td>
+                    <td class="col-primer">
+                      <strong style="color: var(--kp-forest-900);"><?= e($al['primer_name']) ?></strong><br>
+                      <small style="color: var(--kp-text-muted);">Skor Reputasi: <strong><?= number_format((float) $al['reliability_score'], 0) ?>/100</strong></small>
+                    </td>
+                    <td class="col-nowrap"><strong style="color: var(--kp-forest-900);"><?= number_format((float) $al['committed_qty'], 0, ',', '.') ?> <?= e($tk['unit']) ?></strong></td>
+                    <td class="col-nowrap"><small style="color: var(--kp-text-sub);"><?= e($sourceLabel) ?></small></td>
+                    <td class="col-nowrap">
+                      <?php if ($al['h2_checkin_status'] === 'CONFIRMED'): ?>
+                        <span class="badge badge-success">Siap (<?= e($al['h2_checkin_at'] ?? '-') ?>)</span>
+                      <?php elseif ($al['h2_checkin_status'] === 'DEFAULTED'): ?>
+                        <span class="badge badge-danger">Default H-2</span>
+                      <?php else: ?>
+                        <span class="badge badge-neutral">Belum Check-In</span>
+                      <?php endif; ?>
+                    </td>
+                    <td class="col-nowrap"><span class="badge badge-info"><?= e($al['status']) ?></span></td>
+                    <td class="col-nowrap">
+                      <div style="display: flex; gap: 0.35rem; flex-wrap: nowrap;">
+                        <?php if (in_array($al['status'], ['LOCKED_BY_PRIMER', 'STANDBY_QUEUE'], true)): ?>
+                          <button
+                            type="button"
+                            class="btn btn-primary btn-sm"
+                            onclick='openApproveAllocModal(<?= (int) $al["id"] ?>, <?= json_encode($al["allocation_lot_code"]) ?>)'>
+                            Setujui
+                          </button>
+                        <?php endif; ?>
+                        <?php if (!in_array($al['status'], ['DELIVERED', 'VETOED', 'REASSIGNED', 'DEFAULTED'], true)): ?>
+                          <button
+                            type="button"
+                            class="btn btn-danger btn-sm"
+                            onclick='openRevokeAllocModal(<?= (int) $al["id"] ?>, <?= json_encode($al["allocation_lot_code"]) ?>)'>
+                            Tarik Kuota
+                          </button>
+                        <?php endif; ?>
+                      </div>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              <?php endif; ?>
+            </tbody>
+          </table>
+        </div>
 
-      <div class="disc-box">
-        <div style="font-size: 0.8rem; font-weight: 600; margin-bottom: 0.4rem;">Forum Klarifikasi Teknis Tiket (Sekunder &mdash; Primer):</div>
-        <?php if (empty($discs)): ?>
-          <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.5rem;">Belum ada pertanyaan atau catatan teknis pada tiket ini.</div>
-        <?php else: ?>
-          <?php foreach ($discs as $d): ?>
-            <div class="disc-item">
-              <strong><?= e($d['full_name']) ?></strong> (<?= e($d['coop_name']) ?>)
-              <span class="badge badge-neutral"><?= e($d['sender_role']) ?></span>
-              <small style="color: var(--text-muted);">(<?= e($d['created_at']) ?>)</small>:
-              <div style="margin-top: 0.2rem;"><?= e($d['message']) ?></div>
+        <div class="disc-box">
+          <div style="font-size: 0.81rem; font-weight: 800; color: var(--kp-forest-900); margin-bottom: 0.45rem;">
+            Forum Klarifikasi Teknis Tiket (Sekunder &mdash; Primer):
+          </div>
+          <?php if (empty($discs)): ?>
+            <div style="font-size: 0.8rem; color: var(--kp-text-muted); margin-bottom: 0.45rem;">
+              Belum ada pertanyaan atau catatan teknis pada tiket ini.
             </div>
-          <?php endforeach; ?>
-        <?php endif; ?>
-        <form method="POST" action="" style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
-          <?= csrfField() ?>
-          <input type="hidden" name="form_action" value="post_discussion">
-          <input type="hidden" name="ticket_id" value="<?= $tid ?>">
-          <input type="text" name="message" class="form-control" placeholder="Tulis arahan teknis / jawaban untuk Koperasi Primer..." required>
-          <button type="submit" class="btn btn-secondary btn-sm">Kirim</button>
-        </form>
+          <?php else: ?>
+            <?php foreach ($discs as $d): ?>
+              <div class="disc-item">
+                <strong style="color: var(--kp-forest-900);"><?= e($d['full_name']) ?></strong>
+                <span style="color: var(--kp-text-sub);">(<?= e($d['coop_name']) ?>)</span>
+                <span class="badge badge-neutral"><?= e($d['sender_role']) ?></span>
+                <small style="color: var(--kp-text-muted);">(<?= e($d['created_at']) ?>)</small>:
+                <div style="margin-top: 0.22rem; color: var(--kp-text-main);"><?= e($d['message']) ?></div>
+              </div>
+            <?php endforeach; ?>
+          <?php endif; ?>
+          <form method="POST" action="" class="disc-form">
+            <?= csrfField() ?>
+            <input type="hidden" name="form_action" value="post_discussion">
+            <input type="hidden" name="ticket_id" value="<?= $tid ?>">
+            <input type="text" name="message" class="form-control" placeholder="Tulis arahan teknis / jawaban untuk Koperasi Primer..." required>
+            <button type="submit" class="btn btn-secondary btn-sm">Kirim Tanggapan</button>
+          </form>
+        </div>
       </div>
-    </div>
-  <?php endforeach; ?>
+    <?php endforeach; ?>
+  </div>
+
+  <div id="dtNoMatchBox" class="card" style="display: none; text-align: center; color: var(--kp-text-muted); padding: 1.75rem;">
+    Tidak ada Demand Ticket yang sesuai dengan kata kunci pencarian atau filter status Anda.
+  </div>
+
+  <div id="dtPaginationBar" class="kp-pagination-wrap" style="display: none;">
+    <div id="dtPaginationInfo" class="kp-pagination-info"></div>
+    <div id="dtPaginationControls" class="kp-pagination-controls"></div>
+  </div>
 <?php endif; ?>
 
 <!-- Modal Setujui Klaim Kuota -->
@@ -565,7 +1126,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
   <div class="modal-box">
     <div class="modal-header">
       <h3 class="card-title" id="approveAllocTitle">Setujui Alokasi Kuota Primer</h3>
-      <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalApproveAlloc">Tutup</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalApproveAlloc" onclick="closeDtModal('modalApproveAlloc')">Tutup</button>
     </div>
     <form method="POST" action="">
       <?= csrfField() ?>
@@ -576,7 +1137,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <textarea name="audit_reason" class="form-control" rows="2" required placeholder="Contoh: Kapasitas stok batch Primer terverifikasi sesuai standar grade"></textarea>
       </div>
       <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
-        <button type="button" class="btn btn-secondary" data-close-modal="modalApproveAlloc">Batal</button>
+        <button type="button" class="btn btn-secondary" data-close-modal="modalApproveAlloc" onclick="closeDtModal('modalApproveAlloc')">Batal</button>
         <button type="submit" class="btn btn-primary">Setujui Alokasi</button>
       </div>
     </form>
@@ -588,7 +1149,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
   <div class="modal-box">
     <div class="modal-header">
       <h3 class="card-title" id="manualAssignTitle">Alokasi Manual Kuota ke Primer</h3>
-      <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalManualAssign">Tutup</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalManualAssign" onclick="closeDtModal('modalManualAssign')">Tutup</button>
     </div>
     <form method="POST" action="">
       <?= csrfField() ?>
@@ -617,7 +1178,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </div>
 
       <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
-        <button type="button" class="btn btn-secondary" data-close-modal="modalManualAssign">Batal</button>
+        <button type="button" class="btn btn-secondary" data-close-modal="modalManualAssign" onclick="closeDtModal('modalManualAssign')">Batal</button>
         <button type="submit" class="btn btn-primary">Tetapkan Alokasi</button>
       </div>
     </form>
@@ -629,7 +1190,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
   <div class="modal-box">
     <div class="modal-header">
       <h3 class="card-title" id="revokeAllocTitle">Tarik Kembali Kuota Alokasi</h3>
-      <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalRevokeAlloc">Tutup</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalRevokeAlloc" onclick="closeDtModal('modalRevokeAlloc')">Tutup</button>
     </div>
     <form method="POST" action="">
       <?= csrfField() ?>
@@ -637,8 +1198,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
       <input type="hidden" name="allocation_id" id="rev_alloc_id">
 
       <div class="form-group">
-        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; cursor: pointer;">
-          <input type="checkbox" name="apply_penalty" value="1">
+        <label style="display: flex; align-items: flex-start; gap: 0.55rem; font-size: 0.85rem; line-height: 1.45; cursor: pointer;">
+          <input type="checkbox" name="apply_penalty" value="1" style="margin-top: 0.2rem;">
           <span>Terapkan penalti skor reputasi (-<?= number_format($penaltyPoints, 0) ?> poin) karena wanprestasi / gagal siap H-2</span>
         </label>
       </div>
@@ -649,7 +1210,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </div>
 
       <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
-        <button type="button" class="btn btn-secondary" data-close-modal="modalRevokeAlloc">Batal</button>
+        <button type="button" class="btn btn-secondary" data-close-modal="modalRevokeAlloc" onclick="closeDtModal('modalRevokeAlloc')">Batal</button>
         <button type="submit" class="btn btn-danger">Tarik &amp; Kembalikan ke Tiket</button>
       </div>
     </form>
@@ -657,10 +1218,26 @@ require_once dirname(__DIR__) . '/includes/header.php';
 </div>
 
 <script>
+  function openDtModal(id) {
+    if (typeof Kopsera !== 'undefined' && Kopsera.openModal) {
+      Kopsera.openModal(id);
+    } else {
+      document.getElementById(id).classList.add('open');
+    }
+  }
+
+  function closeDtModal(id) {
+    if (typeof Kopsera !== 'undefined' && Kopsera.closeModal) {
+      Kopsera.closeModal(id);
+    } else {
+      document.getElementById(id).classList.remove('open');
+    }
+  }
+
   function openApproveAllocModal(id, code) {
     document.getElementById('approveAllocTitle').textContent = 'Setujui Alokasi ' + code;
     document.getElementById('app_alloc_id').value = id;
-    Kopsera.openModal('modalApproveAlloc');
+    openDtModal('modalApproveAlloc');
   }
 
   function openManualAssignModal(data) {
@@ -670,13 +1247,114 @@ require_once dirname(__DIR__) . '/includes/header.php';
     const qtyInput = document.getElementById('man_assign_qty');
     qtyInput.max = data.rem_qty;
     qtyInput.value = data.rem_qty;
-    Kopsera.openModal('modalManualAssign');
+    openDtModal('modalManualAssign');
   }
 
   function openRevokeAllocModal(id, code) {
     document.getElementById('revokeAllocTitle').textContent = 'Tarik Kuota ' + code;
     document.getElementById('rev_alloc_id').value = id;
-    Kopsera.openModal('modalRevokeAlloc');
+    openDtModal('modalRevokeAlloc');
   }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    const cards = Array.from(document.querySelectorAll('[data-ticket-card="true"]'));
+    const noMatchBox = document.getElementById('dtNoMatchBox');
+    const searchInput = document.getElementById('dtSearchInput');
+    const statusFilter = document.getElementById('dtStatusFilter');
+    const bar = document.getElementById('dtPaginationBar');
+    const info = document.getElementById('dtPaginationInfo');
+    const controls = document.getElementById('dtPaginationControls');
+
+    if (cards.length === 0) return;
+
+    const PER_PAGE = 3;
+    let currentPage = 1;
+    let filteredCards = cards.slice();
+
+    function applyTicketFilters() {
+      const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+      const st = statusFilter ? statusFilter.value : '';
+
+      filteredCards = cards.filter(function (card) {
+        const matchText = q === '' || (card.getAttribute('data-search') || '').includes(q);
+        const matchStatus = st === '' || (card.getAttribute('data-status') || '') === st;
+        return matchText && matchStatus;
+      });
+      renderTicketCardsPage(1);
+    }
+
+    function renderTicketCardsPage(page) {
+      const total = filteredCards.length;
+      const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+      currentPage = Math.min(Math.max(1, page), totalPages);
+
+      cards.forEach(function (card) {
+        card.style.display = 'none';
+      });
+
+      if (total === 0) {
+        if (noMatchBox) noMatchBox.style.display = '';
+        if (bar) bar.style.display = 'none';
+        return;
+      }
+
+      if (noMatchBox) noMatchBox.style.display = 'none';
+      const start = (currentPage - 1) * PER_PAGE;
+      const end = start + PER_PAGE;
+
+      filteredCards.slice(start, end).forEach(function (card) {
+        card.style.display = '';
+      });
+
+      if (total <= PER_PAGE) {
+        if (bar) bar.style.display = 'none';
+        return;
+      }
+
+      bar.style.display = 'flex';
+      info.innerHTML =
+        'Menampilkan <strong>' + (start + 1) + '&ndash;' + Math.min(end, total) +
+        '</strong> dari <strong>' + total +
+        '</strong> Demand Ticket (Halaman <strong>' + currentPage + '</strong> dari ' + totalPages + ')';
+
+      controls.innerHTML = '';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'kp-page-btn';
+      prevBtn.innerHTML = '&lsaquo;';
+      prevBtn.disabled = currentPage === 1;
+      prevBtn.addEventListener('click', function () {
+        if (currentPage > 1) renderTicketCardsPage(currentPage - 1);
+      });
+      controls.appendChild(prevBtn);
+
+      for (let i = 1; i <= totalPages; i++) {
+        const numBtn = document.createElement('button');
+        numBtn.type = 'button';
+        numBtn.className = 'kp-page-btn' + (i === currentPage ? ' active' : '');
+        numBtn.textContent = String(i);
+        numBtn.addEventListener('click', function () {
+          renderTicketCardsPage(i);
+        });
+        controls.appendChild(numBtn);
+      }
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'kp-page-btn';
+      nextBtn.innerHTML = '&rsaquo;';
+      nextBtn.disabled = currentPage === totalPages;
+      nextBtn.addEventListener('click', function () {
+        if (currentPage < totalPages) renderTicketCardsPage(currentPage + 1);
+      });
+      controls.appendChild(nextBtn);
+    }
+
+    if (searchInput) searchInput.addEventListener('input', applyTicketFilters);
+    if (statusFilter) statusFilter.addEventListener('change', applyTicketFilters);
+
+    renderTicketCardsPage(1);
+  });
 </script>
 <?php require_once dirname(__DIR__) . '/includes/footer.php'; ?>
