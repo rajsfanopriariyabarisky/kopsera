@@ -25,6 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $productId = (int) ($_POST['product_id'] ?? 0);
+        $primerId = (int) ($_POST['primer_id'] ?? 0);
         $contractType = $_POST['contract_type'] ?? 'PUTUS';
         $selectedGrade = trim($_POST['selected_grade'] ?? '');
         $totalQty = round((float) ($_POST['total_qty'] ?? 0), 2);
@@ -34,6 +35,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($productId <= 0 || $selectedGrade === '' || $totalQty <= 0 || $targetUnitPrice <= 0 || $startDate === '') {
             throw new RuntimeException('Lengkapi komoditas/produk, grade mutu, volume kebutuhan, harga penawaran, dan tanggal pengiriman.');
+        }
+        if ($primerId <= 0) {
+            throw new RuntimeException('Pilih Koperasi Primer mitra kontrak langsung.');
         }
         if (!in_array($contractType, ['PUTUS', 'KONTRAK'], true)) {
             throw new RuntimeException('Skema pengadaan tidak valid.');
@@ -63,6 +67,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Komoditas atau produk yang dipilih belum tersedia di katalog aktif.');
         }
 
+        $primerStmt = $db->prepare("
+            SELECT c.id, c.parent_sekunder_id
+            FROM cooperatives c
+            INNER JOIN primer_product_capabilities ppc
+                ON ppc.primer_id = c.id
+               AND ppc.product_id = :pid
+               AND ppc.is_active = 1
+            INNER JOIN cooperatives sek
+                ON sek.id = c.parent_sekunder_id
+               AND sek.type = 'SEKUNDER'
+               AND sek.verification_status = 'VERIFIED'
+            WHERE c.id = :primer_id
+              AND c.type = 'PRIMER'
+              AND c.verification_status = 'VERIFIED'
+            LIMIT 1
+        ");
+        $primerStmt->execute([':pid' => $productId, ':primer_id' => $primerId]);
+        $primer = $primerStmt->fetch();
+        if (!$primer) {
+            throw new RuntimeException('Koperasi Primer yang dipilih tidak aktif, tidak menyediakan komoditas tersebut, atau Sekundernya belum terverifikasi.');
+        }
+        $sekunderId = (int) $primer['parent_sekunder_id'];
+
         $estimatedGross = round($totalQty * $targetUnitPrice, 2);
         if ($isTier2 && $estimatedGross > $availableCredit) {
             throw new RuntimeException(
@@ -74,12 +101,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $ins = $db->prepare("
             INSERT INTO contracts (
-                contract_number, buyer_id, product_id, contract_type, selected_grade,
+                contract_number, buyer_id, primer_id, sekunder_id, product_id, contract_type, selected_grade,
                 total_qty, start_date, end_date, pricing_scheme,
                 locked_buyer_unit_price, locked_primer_unit_price,
                 operator_fee_pct, reserve_fund_pct, shrinkage_tolerance_pct, status
             ) VALUES (
-                :cnum, :bid, :pid, :ctype, :grade,
+                :cnum, :bid, :primer_id, :sekunder_id, :pid, :ctype, :grade,
                 :qty, :sdate, :edate, 'FIXED_LOCKED',
                 :bprice, 0.00,
                 :fee, :res, :shrink, 'DRAFT_RFQ'
@@ -88,6 +115,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ins->execute([
             ':cnum'   => $contractNumber,
             ':bid'    => $buyerId,
+            ':primer_id' => $primerId,
+            ':sekunder_id' => $sekunderId,
             ':pid'    => $productId,
             ':ctype'  => $contractType,
             ':grade'  => $selectedGrade,
@@ -100,7 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ':shrink' => DEFAULT_SHRINKAGE_TOLERANCE_PCT,
         ]);
 
-        $flashSuccess = 'Permintaan pengadaan (' . $contractNumber . ') berhasil dikirim ke Koperasi Sekunder Kabupaten Garut untuk penguncian harga (Price Lock) dan penjadwalan pengiriman.';
+        $flashSuccess = 'Permintaan pengadaan (' . $contractNumber . ') berhasil dikirim sebagai kontrak langsung Buyer—Primer. Sekunder akan mengoordinasikan verifikasi, harga, dan penjadwalan.';
     } catch (Throwable $e) {
         $flashError = $e->getMessage();
     }
@@ -124,6 +153,25 @@ $catalogProducts = $db->query("
     WHERE pc.is_active = 1
     GROUP BY pc.id
     ORDER BY pc.category_type ASC, pc.name ASC
+")->fetchAll();
+
+$primerOptions = $db->query("
+    SELECT DISTINCT
+        c.id,
+        c.coop_code,
+        c.name,
+        ppc.product_id
+    FROM cooperatives c
+    INNER JOIN primer_product_capabilities ppc
+        ON ppc.primer_id = c.id
+       AND ppc.is_active = 1
+    INNER JOIN cooperatives sek
+        ON sek.id = c.parent_sekunder_id
+       AND sek.type = 'SEKUNDER'
+       AND sek.verification_status = 'VERIFIED'
+    WHERE c.type = 'PRIMER'
+      AND c.verification_status = 'VERIFIED'
+    ORDER BY c.name ASC
 ")->fetchAll();
 
 require_once dirname(__DIR__) . '/includes/header.php';
@@ -206,6 +254,18 @@ require_once dirname(__DIR__) . '/includes/header.php';
         </select>
       </div>
 
+      <div class="form-group">
+        <label class="form-label" for="rfq_primer_id">Koperasi Primer Mitra Kontrak Langsung</label>
+        <select name="primer_id" id="rfq_primer_id" class="form-control" required>
+          <?php foreach ($primerOptions as $primer): ?>
+            <option value="<?= (int) $primer['id'] ?>" data-product-id="<?= (int) $primer['product_id'] ?>">
+              <?= e($primer['coop_code'] . ' — ' . $primer['name']) ?>
+            </option>
+          <?php endforeach; ?>
+        </select>
+        <span class="form-hint">Kontrak ditujukan langsung kepada Koperasi Primer; Sekunder hanya mengoordinasikan proses.</span>
+      </div>
+
       <div class="form-grid">
         <div class="form-group">
           <label class="form-label" for="rfq_contract_type">Skema Pembelian</label>
@@ -267,7 +327,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </div>
 
       <button type="submit" class="btn btn-primary" style="width: 100%;" <?= !$networkReady ? 'disabled' : '' ?>>
-        Kirim Permintaan RFQ ke Koperasi Sekunder
+        Kirim Permintaan Kontrak Langsung
       </button>
     </form>
   </div>
@@ -306,7 +366,22 @@ require_once dirname(__DIR__) . '/includes/header.php';
     const sel = document.getElementById('rfq_product_id');
     const opt = sel.options[sel.selectedIndex];
     if (!opt) return;
+    const selectedProductId = opt.value;
+    const primerSel = document.getElementById('rfq_primer_id');
+    let visiblePrimer = false;
+    Array.from(primerSel.options).forEach(function (primerOpt) {
+      const matches = primerOpt.getAttribute('data-product-id') === selectedProductId;
+      primerOpt.hidden = !matches;
+      primerOpt.disabled = !matches;
+      if (matches && !visiblePrimer) {
+        primerSel.value = primerOpt.value;
+        visiblePrimer = true;
+      }
+    });
 
+    if (!visiblePrimer) {
+      primerSel.value = '';
+    }
     const unit = opt.getAttribute('data-unit') || 'unit';
     const grades = opt.getAttribute('data-grades') || 'Grade A';
     const refPrice = parseFloat(opt.getAttribute('data-ref-price')) || 10000;

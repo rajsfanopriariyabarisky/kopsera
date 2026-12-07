@@ -18,7 +18,7 @@ function respondSettlement(bool $ok, string $message, bool $isAjax = false): nev
     }
     $_SESSION[$ok ? 'flash_success' : 'flash_error'] = $message;
     $param = $ok ? 'msg=' . urlencode($message) : 'err=' . urlencode($message);
-    header('Location: ' . BASE_URL . '/sekunder/finance_settlement.php?' . $param);
+    header('Location: ' . BASE_URL . '/sekunder/settlement.php?' . $param);
     exit;
 }
 
@@ -47,7 +47,7 @@ try {
                 c.id AS contract_id,
                 c.status AS contract_status,
                 c.buyer_id,
-                b.buyer_tier
+                b.tier AS buyer_tier
             FROM invoices i
             INNER JOIN contracts c ON i.contract_id = c.id
             INNER JOIN buyers b ON c.buyer_id = b.id
@@ -60,26 +60,26 @@ try {
         if (!$inv) {
             throw new RuntimeException('Data tagihan tidak ditemukan.');
         }
-        if ($inv['payment_status'] === 'PAID') {
+        if ($inv['payment_status'] === 'PAID_VERIFIED') {
             throw new RuntimeException('Tagihan ini sudah berstatus lunas.');
         }
 
         // 1. Tandai Invoice Lunas
         $db->prepare("
             UPDATE invoices
-            SET payment_status = 'PAID',
-                paid_at = NOW()
+            SET             payment_status = 'PAID_VERIFIED',
+            verified_at = NOW()
             WHERE id = :id
         ")->execute([':id' => $invoiceId]);
 
         // 2. Jika ini adalah pelunasan DP, aktifkan kontrak yang menunggu DP
-        if ($inv['invoice_type'] === 'DP' && $inv['contract_status'] === 'WAITING_DP') {
+        if ($inv['invoice_type'] === 'DOWN_PAYMENT' && $inv['contract_status'] === 'WAITING_DP') {
             $db->prepare("UPDATE contracts SET status = 'ACTIVE' WHERE id = :cid")
                ->execute([':cid' => (int) $inv['contract_id']]);
         }
 
         // 3. Jika Buyer Tier 2 TOP melunasi tagihan, kembalikan plafon kredit terpakai
-        if ($inv['buyer_tier'] === 'TIER_2_TOP' && in_array($inv['invoice_type'], ['SETTLEMENT_FINAL', 'FULL_TOP'], true)) {
+        if ($inv['buyer_tier'] === 'TIER_2_TOP' && $inv['invoice_type'] === 'FINAL_SETTLEMENT') {
             $db->prepare("
                 UPDATE buyers
                 SET current_exposure = GREATEST(0, current_exposure - :amt)
@@ -94,8 +94,8 @@ try {
         $unpaidFinalStmt = $db->prepare("
             SELECT COUNT(*) FROM invoices
             WHERE contract_id = :cid
-              AND invoice_type IN ('SETTLEMENT_FINAL', 'FULL_TOP')
-              AND payment_status <> 'PAID'
+              AND invoice_type = 'FINAL_SETTLEMENT'
+              AND payment_status <> 'PAID_VERIFIED'
         ");
         $unpaidFinalStmt->execute([':cid' => (int) $inv['contract_id']]);
 
@@ -103,8 +103,8 @@ try {
             // Buka kunci hak Koperasi Primer sesuai kelengkapan nomor rekening bank
             $db->prepare("
                 UPDATE settlement_ledgers sl
-                INNER JOIN ticket_allocations ta ON sl.allocation_id = ta.id
-                INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
+                INNER JOIN demand_allocations da ON sl.allocation_id = da.id
+                INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
                 INNER JOIN cooperatives coop ON sl.cooperative_id = coop.id
                 SET sl.disbursement_status = CASE
                     WHEN coop.bank_account_number IS NOT NULL AND coop.bank_account_number <> '' THEN 'PENDING_TRANSFER'
@@ -112,19 +112,18 @@ try {
                 END
                 WHERE dt.contract_id = :cid
                   AND sl.recipient_type = 'PRIMER_NET'
-                  AND sl.disbursement_status = 'HOLD_UNPAID_BUYER'
+                  AND sl.disbursement_status = 'PENDING_TRANSFER'
             ")->execute([':cid' => (int) $inv['contract_id']]);
 
             // Buka kunci fee operator & dana cadangan Koperasi Sekunder
             $db->prepare("
                 UPDATE settlement_ledgers sl
-                INNER JOIN ticket_allocations ta ON sl.allocation_id = ta.id
-                INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
-                SET sl.disbursement_status = 'DISBURSED',
-                    sl.disbursed_at = NOW()
+                INNER JOIN demand_allocations da ON sl.allocation_id = da.id
+                INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
+                SET sl.disbursement_status = 'TRANSFERRED'
                 WHERE dt.contract_id = :cid
-                  AND sl.recipient_type IN ('SEKUNDER_FEE', 'RESERVE_FUND')
-                  AND sl.disbursement_status = 'HOLD_UNPAID_BUYER'
+                  AND sl.recipient_type IN ('SEKUNDER_FEE', 'KOPERASI_RESERVE')
+                  AND sl.disbursement_status = 'PENDING_TRANSFER'
             ")->execute([':cid' => (int) $inv['contract_id']]);
         }
 
@@ -162,9 +161,8 @@ try {
 
         $db->prepare("
             UPDATE settlement_ledgers
-            SET disbursement_status = 'DISBURSED',
-                transfer_reference = :ref,
-                disbursed_at = NOW()
+            SET disbursement_status = 'TRANSFERRED',
+            transfer_ref = :ref
             WHERE id = :id
         ")->execute([
             ':ref' => $transferRef,
@@ -174,7 +172,7 @@ try {
         $db->commit();
         respondSettlement(
             true,
-            'Dana sebesar ' . formatRupiah($ledger['net_payout_amount']) . ' berhasil dicairkan ke ' . $ledger['primer_name'] . ' (Ref: ' . $transferRef . ').',
+            'Dana sebesar ' . formatRupiah($ledger['net_amount']) . ' berhasil dicairkan ke ' . $ledger['primer_name'] . ' (Ref: ' . $transferRef . ').',
             $isAjax
         );
     } else {

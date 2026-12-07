@@ -39,9 +39,9 @@ if ($allocationId <= 0) {
 
 try {
     $stmt = $db->prepare("
-        SELECT ta.id, ta.allocation_code, ta.status
-        FROM ticket_allocations ta
-        WHERE ta.id = :id AND ta.primer_id = :pid
+        SELECT da.id, da.allocation_lot_code, da.status
+        FROM demand_allocations da
+        WHERE da.id = :id AND da.primer_id = :pid
         LIMIT 1
     ");
     $stmt->execute([
@@ -58,9 +58,10 @@ try {
     }
 
     $upd = $db->prepare("
-        UPDATE ticket_allocations
-        SET status = 'READY_TO_SHIP_H2',
-            h2_checked_in_at = NOW()
+        UPDATE demand_allocations
+        SET h2_checkin_status = 'CONFIRMED',
+            h2_checkin_at = NOW(),
+            status = 'APPROVED_BY_SEKUNDER'
         WHERE id = :id AND primer_id = :pid
     ");
     $upd->execute([
@@ -68,7 +69,7 @@ try {
         ':pid' => $primerId,
     ]);
 
-    respondH2(true, 'Konfirmasi kesiapan H-2 untuk ' . $alloc['allocation_code'] . ' berhasil tercatat.', $isAjax);
+    respondH2(true, 'Konfirmasi kesiapan H-2 untuk ' . $alloc['allocation_lot_code'] . ' berhasil tercatat.', $isAjax);
 } catch (Throwable $e) {
     respondH2(false, $e->getMessage(), $isAjax);
 }

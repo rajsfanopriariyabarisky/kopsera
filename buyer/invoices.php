@@ -32,7 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$inv) {
                 throw new RuntimeException('Data tagihan tidak ditemukan.');
             }
-            if ($inv['payment_status'] === 'PAID') {
+            if ($inv['payment_status'] === 'PAID_VERIFIED') {
                 throw new RuntimeException('Tagihan ini sudah lunas.');
             }
             if (empty($_FILES['payment_proof']['name'])) {
@@ -43,8 +43,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $upd = $db->prepare("
                 UPDATE invoices
-                SET payment_proof_file = :file,
-                    payment_status = 'VERIFICATION_PENDING'
+                SET payment_proof = :file,
+                    payment_status = 'PARTIAL'
                 WHERE id = :id
             ");
             $upd->execute([
@@ -75,7 +75,7 @@ $invoicesStmt = $db->prepare("
     INNER JOIN contracts c ON i.contract_id = c.id
     INNER JOIN products_catalog p ON c.product_id = p.id
     WHERE c.buyer_id = :bid
-    ORDER BY FIELD(i.payment_status, 'UNPAID', 'OVERDUE', 'VERIFICATION_PENDING', 'PAID'), i.due_date ASC
+    ORDER BY FIELD(i.payment_status, 'UNPAID', 'OVERDUE', 'PARTIAL', 'PAID_VERIFIED'), i.due_date ASC
 ");
 $invoicesStmt->execute([':bid' => $buyerId]);
 $invoices = $invoicesStmt->fetchAll();
@@ -85,9 +85,9 @@ $totalVerifying = 0.0;
 $totalPaid = 0.0;
 foreach ($invoices as $row) {
     $amt = (float) $row['gross_amount'];
-    if ($row['payment_status'] === 'PAID') {
+    if ($row['payment_status'] === 'PAID_VERIFIED') {
         $totalPaid += $amt;
-    } elseif ($row['payment_status'] === 'VERIFICATION_PENDING') {
+    } elseif ($row['payment_status'] === 'PARTIAL') {
         $totalVerifying += $amt;
     } else {
         $totalUnpaid += $amt;
@@ -181,23 +181,23 @@ require_once dirname(__DIR__) . '/includes/header.php';
               <td><strong style="font-size: 0.95rem;"><?= formatRupiah($inv['gross_amount']) ?></strong></td>
               <td><?= e($inv['due_date']) ?></td>
               <td>
-                <?php if ($inv['payment_status'] === 'PAID'): ?>
-                  <span class="badge badge-success">LUNAS (PAID)</span><br>
-                  <small style="color: var(--text-muted);"><?= e($inv['paid_at'] ?? '') ?></small>
-                <?php elseif ($inv['payment_status'] === 'VERIFICATION_PENDING'): ?>
+                <?php if ($inv['payment_status'] === 'PAID_VERIFIED'): ?>
+                  <span class="badge badge-success">LUNAS (PAID_VERIFIED)</span><br>
+                  <small style="color: var(--text-muted);"><?= e($inv['verified_at'] ?? '') ?></small>
+                <?php elseif ($inv['payment_status'] === 'PARTIAL'): ?>
                   <span class="badge badge-warning">MENUNGGU VERIFIKASI</span>
                 <?php else: ?>
                   <span class="badge badge-danger"><?= e($inv['payment_status']) ?></span>
                 <?php endif; ?>
               </td>
               <td>
-                <?php if (!empty($inv['payment_proof_file'])): ?>
-                  <a href="<?= e(BASE_URL . '/' . $inv['payment_proof_file']) ?>" target="_blank" rel="noopener" style="display: inline-block; margin-bottom: 0.35rem;">
+                <?php if (!empty($inv['payment_proof'])): ?>
+                <a href="<?= e(BASE_URL . '/' . $inv['payment_proof']) ?>" target="_blank" rel="noopener" style="display: inline-block; margin-bottom: 0.35rem;">
                     Lihat Bukti Unggahan
                   </a><br>
                 <?php endif; ?>
 
-                <?php if ($inv['payment_status'] !== 'PAID'): ?>
+                <?php if ($inv['payment_status'] !== 'PAID_VERIFIED'): ?>
                   <button
                     type="button"
                     class="btn btn-primary btn-sm"
@@ -206,7 +206,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                         "inv_no" => $inv["invoice_number"],
                         "amount" => formatRupiah($inv["gross_amount"]),
                     ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
-                    <?= !empty($inv['payment_proof_file']) ? 'Unggah Ulang Bukti' : 'Unggah Bukti Bayar' ?>
+                    <?= !empty($inv['payment_proof']) ? 'Unggah Ulang Bukti' : 'Unggah Bukti Bayar' ?>
                   </button>
                 <?php else: ?>
                   <span style="color: var(--text-muted); font-size: 0.8rem;">Selesai</span>
@@ -237,8 +237,8 @@ require_once dirname(__DIR__) . '/includes/header.php';
       </div>
 
       <div class="form-group">
-        <label class="form-label" for="payment_proof_file">Pilih File Bukti Transfer / Resi Bank</label>
-        <input type="file" name="payment_proof" id="payment_proof_file" class="form-control" accept=".jpg,.jpeg,.png,.webp,.pdf" required>
+        <label class="form-label" for="payment_proof">Pilih File Bukti Transfer / Resi Bank</label>
+        <input type="file" name="payment_proof" id="payment_proof" class="form-control" accept=".jpg,.jpeg,.png,.webp,.pdf" required>
         <span class="form-hint">Format yang diterima: JPG, PNG, WEBP, atau PDF (maksimal 5 MB).</span>
       </div>
 

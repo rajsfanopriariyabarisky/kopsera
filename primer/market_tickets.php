@@ -47,16 +47,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // 2. Kunci baris Demand Ticket
             $tStmt = $db->prepare("
-                SELECT dt.*, c.product_id, c.status AS contract_status
+                SELECT
+                    dt.*,
+                    c.primer_id,
+                    c.sekunder_id,
+                    c.product_id,
+                    c.selected_grade,
+                    c.status AS contract_status,
+                    p.type AS primer_type,
+                    p.verification_status AS primer_verification_status,
+                    p.parent_sekunder_id
                 FROM demand_tickets dt
-                INNER JOIN contracts c ON dt.contract_id = c.id
+                INNER JOIN contracts c ON c.id = dt.contract_id
+                LEFT JOIN cooperatives p ON p.id = c.primer_id
                 WHERE dt.id = :tid
                 FOR UPDATE
             ");
             $tStmt->execute([':tid' => $ticketId]);
             $ticket = $tStmt->fetch();
 
-            if (!$ticket || !in_array($ticket['status'], ['OPEN', 'PARTIALLY_ALLOCATED'], true)) {
+            if (!$ticket || (int) $ticket['primer_id'] !== $primerId) {
+                throw new RuntimeException('Tiket kontrak ini bukan ditujukan kepada koperasi Anda.');
+            }
+            if (($ticket['primer_type'] ?? '') !== 'PRIMER' || ($ticket['primer_verification_status'] ?? '') !== 'VERIFIED') {
+                throw new RuntimeException('Primer pada kontrak tidak bertipe PRIMER atau belum terverifikasi.');
+            }
+            if (
+                (int) ($ticket['sekunder_id'] ?? 0) <= 0
+                || (int) ($ticket['parent_sekunder_id'] ?? 0) <= 0
+                || (int) $ticket['sekunder_id'] !== (int) $ticket['parent_sekunder_id']
+            ) {
+                throw new RuntimeException('Sekunder pada kontrak tidak sesuai dengan Sekunder induk Primer.');
+            }
+            if (!in_array($ticket['status'], ['OPEN', 'PARTIALLY_ALLOCATED'], true)) {
                 throw new RuntimeException('Tiket permintaan sudah ditutup atau kuotanya telah terpenuhi.');
             }
             if (!in_array($ticket['contract_status'], ['WAITING_DP', 'ACTIVE', 'PRICE_LOCKED'], true)) {
@@ -101,10 +124,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             // 5. Jika memilih Batch Stok anggota, kunci dan reservasi stoknya
+            // Kebijakan klaim tanpa batch tidak diubah; perubahan memerlukan keputusan terpisah.
             $linkedBatchId = null;
             if ($batchId > 0) {
                 $bStmt = $db->prepare("
-                    SELECT id, batch_code, available_qty, reserved_qty
+                    SELECT id, batch_code, grade_label, available_qty, reserved_qty
                     FROM primer_inventory_batches
                     WHERE id = :bid AND primer_id = :pid AND product_id = :prod_id AND status = 'AVAILABLE'
                     FOR UPDATE
@@ -120,6 +144,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 if ($claimQty > (float) $batch['available_qty']) {
                     throw new RuntimeException('Stok tersedia pada batch ' . $batch['batch_code'] . ' tidak mencukupi.');
+                }
+                if (strcasecmp(trim((string) $batch['grade_label']), trim((string) $ticket['selected_grade'])) !== 0) {
+                    throw new RuntimeException('Grade batch tidak cocok dengan kebutuhan Buyer pada tiket.');
                 }
 
                 $db->prepare("
@@ -186,6 +213,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ],
                 'Klaim kuota mandiri oleh Koperasi Primer pada bursa tiket permintaan.'
             );
+
+            $db->prepare("
+                INSERT INTO contract_primers (contract_id, primer_id, allocated_qty, status)
+                VALUES (:cid, :pid, :qty, 'APPROVED')
+                ON DUPLICATE KEY UPDATE
+                    allocated_qty = allocated_qty + VALUES(allocated_qty),
+                    status = 'APPROVED'
+            ")->execute([
+                ':cid' => (int) $ticket['contract_id'],
+                ':pid' => $primerId,
+                ':qty' => $claimQty,
+            ]);
 
             $db->commit();
             $flashSuccess = 'Klaim kuota berhasil dicatat dengan kode lot ' . $lotCode . '. Menunggu persetujuan Koperasi Sekunder.';
@@ -254,11 +293,13 @@ $ticketsStmt = $db->prepare("
        AND ppc.is_active = 1
     WHERE dt.status IN ('OPEN', 'PARTIALLY_ALLOCATED', 'FULLY_ALLOCATED', 'APPROVED_BY_SEKUNDER')
       AND c.status IN ('WAITING_DP', 'ACTIVE', 'PRICE_LOCKED')
+      AND c.primer_id = :pid_contract
     ORDER BY FIELD(dt.status, 'OPEN', 'PARTIALLY_ALLOCATED', 'FULLY_ALLOCATED', 'APPROVED_BY_SEKUNDER'), dt.delivery_date ASC
 ");
 $ticketsStmt->execute([
     ':pid_sub' => $primerId,
     ':pid_cap' => $primerId,
+    ':pid_contract' => $primerId,
 ]);
 $tickets = $ticketsStmt->fetchAll();
 

@@ -95,6 +95,78 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                ->execute([':st' => $newStatus, ':id' => $batchId, ':pid' => $primerId]);
 
             $flashSuccess = 'Status batch berhasil diperbarui menjadi ' . $newStatus . '.';
+        } elseif ($action === 'record_internal_qc') {
+            $batchId = (int) ($_POST['batch_id'] ?? 0);
+            $inspectedQty = round((float) ($_POST['inspected_qty'] ?? 0), 2);
+            $acceptedQty = round((float) ($_POST['accepted_qty'] ?? 0), 2);
+            $rejectedQty = round((float) ($_POST['rejected_qty'] ?? 0), 2);
+            $gradeVerified = trim($_POST['grade_verified'] ?? '');
+            $notes = trim($_POST['notes'] ?? '');
+
+            if ($batchId <= 0 || $inspectedQty <= 0 || $acceptedQty < 0 || $rejectedQty < 0 || $gradeVerified === '') {
+                throw new RuntimeException('Batch, volume inspeksi, Grade, dan hasil penerimaan wajib diisi.');
+            }
+            if (round($acceptedQty + $rejectedQty, 2) !== $inspectedQty) {
+                throw new RuntimeException('Jumlah diterima dan ditolak harus sama dengan volume inspeksi.');
+            }
+
+            $db->beginTransaction();
+            $batchStmt = $db->prepare("
+                SELECT * FROM primer_inventory_batches
+                WHERE id = :id AND primer_id = :pid
+                FOR UPDATE
+            ");
+            $batchStmt->execute([':id' => $batchId, ':pid' => $primerId]);
+            $batch = $batchStmt->fetch();
+            if (!$batch) {
+                throw new RuntimeException('Batch tidak ditemukan atau bukan milik koperasi Anda.');
+            }
+            if ($inspectedQty > (float) $batch['available_qty'] + (float) $batch['reserved_qty']) {
+                throw new RuntimeException('Volume inspeksi melebihi stok batch.');
+            }
+
+            $proofPath = null;
+            if (!empty($_FILES['qc_photo']['name'])) {
+                $proofPath = validateAndStoreUpload($_FILES['qc_photo'], 'qc_proofs', ['jpg', 'png', 'webp', 'pdf']);
+            }
+
+            $qcStatus = $rejectedQty <= 0 ? 'PASSED' : ($acceptedQty <= 0 ? 'REJECTED' : 'PARTIAL');
+            $insQc = $db->prepare("
+                INSERT INTO primer_internal_qc (
+                    primer_id, batch_id, qc_status, inspected_qty, accepted_qty, rejected_qty,
+                    grade_verified, notes, proof_photo, inspected_by, inspected_at
+                ) VALUES (
+                    :pid, :bid, :status, :inspected, :accepted, :rejected,
+                    :grade, :notes, :photo, :uid, NOW()
+                )
+            ");
+            $insQc->execute([
+                ':pid' => $primerId,
+                ':bid' => $batchId,
+                ':status' => $qcStatus,
+                ':inspected' => $inspectedQty,
+                ':accepted' => $acceptedQty,
+                ':rejected' => $rejectedQty,
+                ':grade' => $gradeVerified,
+                ':notes' => $notes !== '' ? $notes : null,
+                ':photo' => $proofPath,
+                ':uid' => (int) $currentUser['id'],
+            ]);
+
+            if ($rejectedQty > 0) {
+                $db->prepare("
+                    UPDATE primer_inventory_batches
+                    SET available_qty = GREATEST(0, available_qty - :qty),
+                        status = CASE WHEN GREATEST(0, available_qty - :qty2) <= 0 AND reserved_qty <= 0 THEN 'DEPLETED' ELSE status END
+                    WHERE id = :bid
+                ")->execute([
+                    ':qty' => $rejectedQty,
+                    ':qty2' => $rejectedQty,
+                    ':bid' => $batchId,
+                ]);
+            }
+            $db->commit();
+            $flashSuccess = 'QC internal batch berhasil dicatat dengan status ' . $qcStatus . '.';
         }
     } catch (Throwable $e) {
         $flashError = $e->getMessage();

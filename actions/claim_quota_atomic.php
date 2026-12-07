@@ -44,16 +44,38 @@ try {
     $db->beginTransaction();
 
     $tStmt = $db->prepare("
-        SELECT dt.*, c.product_id, c.status AS contract_status
+        SELECT
+            dt.*,
+            c.primer_id,
+            c.sekunder_id,
+            c.product_id,
+            c.status AS contract_status,
+            p.type AS primer_type,
+            p.verification_status AS primer_verification_status,
+            p.parent_sekunder_id
         FROM demand_tickets dt
         INNER JOIN contracts c ON dt.contract_id = c.id
+        LEFT JOIN cooperatives p ON p.id = c.primer_id
         WHERE dt.id = :tid
         FOR UPDATE
     ");
     $tStmt->execute([':tid' => $ticketId]);
     $ticket = $tStmt->fetch();
 
-    if (!$ticket || !in_array($ticket['status'], ['OPEN', 'PARTIALLY_ALLOCATED'], true)) {
+    if (!$ticket || (int) $ticket['primer_id'] !== $primerId) {
+        throw new RuntimeException('Tiket kontrak ini bukan ditujukan kepada koperasi Anda.');
+    }
+    if (($ticket['primer_type'] ?? '') !== 'PRIMER' || ($ticket['primer_verification_status'] ?? '') !== 'VERIFIED') {
+        throw new RuntimeException('Primer pada kontrak tidak bertipe PRIMER atau belum terverifikasi.');
+    }
+    if (
+        (int) ($ticket['sekunder_id'] ?? 0) <= 0
+        || (int) ($ticket['parent_sekunder_id'] ?? 0) <= 0
+        || (int) $ticket['sekunder_id'] !== (int) $ticket['parent_sekunder_id']
+    ) {
+        throw new RuntimeException('Sekunder pada kontrak tidak sesuai dengan Sekunder induk Primer.');
+    }
+    if (!in_array($ticket['status'], ['OPEN', 'PARTIALLY_ALLOCATED'], true)) {
         throw new RuntimeException('Tiket permintaan sudah ditutup atau kuotanya telah habis.');
     }
     if (!in_array($ticket['contract_status'], ['WAITING_DP', 'ACTIVE'], true)) {
@@ -90,13 +112,14 @@ try {
     }
 
     $allocCode = 'ALC-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
+    // Kebijakan klaim tanpa batch tidak diubah; perubahan memerlukan keputusan terpisah.
     $insAlloc = $db->prepare("
-        INSERT INTO ticket_allocations (
-            allocation_code, ticket_id, primer_id, allocated_qty, agreed_primer_unit_price,
-            allocation_source, status, notes
+        INSERT INTO demand_allocations (
+            allocation_lot_code, ticket_id, primer_id, batch_id,
+            committed_qty, h2_checkin_status, status
         ) VALUES (
-            :acode, :tid, :pid, :qty, :price,
-            'PRIMER_SELF_CLAIM', 'CLAIMED', :notes
+            :acode, :tid, :pid, NULL,
+            :qty, 'PENDING', 'LOCKED_BY_PRIMER'
         )
     ");
     $insAlloc->execute([
@@ -104,8 +127,6 @@ try {
         ':tid'   => $ticketId,
         ':pid'   => $primerId,
         ':qty'   => $claimQty,
-        ':price' => $ticket['primer_unit_price'],
-        ':notes' => $notes !== '' ? $notes : 'Klaim kuota atomik oleh Koperasi Primer',
     ]);
 
     $newRemaining = round($remainingQty - $claimQty, 2);
@@ -129,7 +150,7 @@ try {
         true,
         'Klaim kuota ' . number_format($claimQty, 2, ',', '.') . ' berhasil dikunci (' . $allocCode . ').',
         [
-            'allocation_code' => $allocCode,
+            'allocation_lot_code' => $allocCode,
             'remaining_qty'   => $newRemaining,
             'ticket_status'   => $newTicketStatus,
         ],

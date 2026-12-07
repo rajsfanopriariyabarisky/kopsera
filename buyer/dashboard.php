@@ -31,7 +31,7 @@ $invStatsStmt = $db->prepare("
     SELECT
         COALESCE(SUM(CASE WHEN i.payment_status IN ('UNPAID', 'OVERDUE') THEN i.gross_amount ELSE 0 END), 0) AS unpaid_total,
         COUNT(CASE WHEN i.payment_status IN ('UNPAID', 'OVERDUE') THEN 1 END) AS unpaid_count,
-        COALESCE(SUM(CASE WHEN i.payment_status = 'VERIFICATION_PENDING' THEN i.gross_amount ELSE 0 END), 0) AS verifying_total
+        COALESCE(SUM(CASE WHEN i.payment_status = 'PARTIAL' THEN i.gross_amount ELSE 0 END), 0) AS verifying_total
     FROM invoices i
     INNER JOIN contracts c ON i.contract_id = c.id
     WHERE c.buyer_id = :bid
@@ -75,7 +75,7 @@ $unpaidInvoicesStmt = $db->prepare("
     FROM invoices i
     INNER JOIN contracts c ON i.contract_id = c.id
     WHERE c.buyer_id = :bid
-      AND i.payment_status IN ('UNPAID', 'VERIFICATION_PENDING', 'OVERDUE')
+      AND i.payment_status IN ('UNPAID', 'PARTIAL', 'OVERDUE')
     ORDER BY i.due_date ASC
     LIMIT 5
 ");
@@ -238,7 +238,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <td><strong><?= formatRupiah($inv['gross_amount']) ?></strong></td>
                 <td><?= e($inv['due_date']) ?></td>
                 <td>
-                  <span class="badge <?= $inv['payment_status'] === 'VERIFICATION_PENDING' ? 'badge-warning' : 'badge-danger' ?>">
+                  <span class="badge <?= $inv['payment_status'] === 'PARTIAL' ? 'badge-warning' : 'badge-danger' ?>">
                     <?= e($inv['payment_status']) ?>
                   </span>
                 </td>

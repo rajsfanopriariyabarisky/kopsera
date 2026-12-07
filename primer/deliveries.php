@@ -117,23 +117,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':pid' => $primerId,
                 ]);
                 $batch = $bStmt->fetch();
-                if ($batch) {
-                    $qty = (float) $alloc['committed_qty'];
-                    $newReserved = max(0.0, round((float) $batch['reserved_qty'] - $qty, 2));
-                    $newStatus = ((float) $batch['available_qty'] <= 0 && $newReserved <= 0) ? 'DEPLETED' : 'AVAILABLE';
+                if (!$batch) {
+                    throw new RuntimeException('Batch stok untuk alokasi ini tidak ditemukan.');
+                }
 
-                    $db->prepare("
-                        UPDATE primer_inventory_batches
-                        SET reserved_qty = :res,
-                            dispatched_qty = dispatched_qty + :disp,
-                            status = :st
-                        WHERE id = :bid
-                    ")->execute([
-                        ':res'  => $newReserved,
-                        ':disp' => $qty,
-                        ':st'   => $newStatus,
-                        ':bid'  => (int) $batch['id'],
-                    ]);
+                $qty = round((float) $alloc['committed_qty'], 2);
+                $reservedQty = round((float) $batch['reserved_qty'], 2);
+                if ($reservedQty < $qty) {
+                    throw new RuntimeException('Reservasi batch tidak mencukupi untuk kuantitas alokasi.');
+                }
+
+                $newReserved = round($reservedQty - $qty, 2);
+                $newStatus = ((float) $batch['available_qty'] <= 0 && $newReserved <= 0) ? 'DEPLETED' : 'AVAILABLE';
+
+                $updBatch = $db->prepare("
+                    UPDATE primer_inventory_batches
+                    SET reserved_qty = :res,
+                        dispatched_qty = dispatched_qty + :disp,
+                        status = :st
+                    WHERE id = :bid
+                      AND primer_id = :pid
+                      AND reserved_qty >= :required_qty
+                ");
+                $updBatch->execute([
+                    ':res'          => $newReserved,
+                    ':disp'         => $qty,
+                    ':st'           => $newStatus,
+                    ':bid'          => (int) $batch['id'],
+                    ':pid'          => $primerId,
+                    ':required_qty' => $qty,
+                ]);
+                if ($updBatch->rowCount() !== 1) {
+                    throw new RuntimeException('Reservasi batch berubah atau tidak mencukupi; dispatch dibatalkan.');
                 }
             }
 

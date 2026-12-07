@@ -64,18 +64,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Dokumen legalitas usaha (PDF/JPG/PNG) wajib diunggah untuk proses verifikasi KYB.');
         }
 
-        $fileTmp = $_FILES['legal_doc_file']['tmp_name'];
-        $fileSize = (int) $_FILES['legal_doc_file']['size'];
-        $origName = (string) $_FILES['legal_doc_file']['name'];
-        $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-
-        if (!in_array($ext, ['pdf', 'jpg', 'jpeg', 'png'], true)) {
-            throw new RuntimeException('Format dokumen legalitas harus PDF, JPG, atau PNG.');
-        }
-        if ($fileSize > 5 * 1024 * 1024) {
-            throw new RuntimeException('Ukuran file dokumen legalitas maksimal 5 MB.');
-        }
-
         $emailLower = strtolower($old['email']);
         $chkEmail = $db->prepare("SELECT id FROM users WHERE email = :email LIMIT 1");
         $chkEmail->execute([':email' => $emailLower]);
@@ -89,16 +77,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Nomor NPWP ini sudah terdaftar sebagai mitra Buyer.');
         }
 
-        $uploadDir = __DIR__ . '/uploads/kyb';
-        if (!is_dir($uploadDir)) {
-            mkdir($uploadDir, 0775, true);
-        }
-        $storedFilename = 'kyb_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
-        $targetPath = $uploadDir . '/' . $storedFilename;
-        if (!move_uploaded_file($fileTmp, $targetPath)) {
-            throw new RuntimeException('Gagal menyimpan dokumen legalitas ke server.');
-        }
-        $relativeDocPath = 'uploads/kyb/' . $storedFilename;
+        $relativeDocPath = validateAndStoreUpload(
+            $_FILES['legal_doc_file'],
+            'legal_docs',
+            ['pdf', 'jpg', 'png', 'webp']
+        );
 
         $db->beginTransaction();
 

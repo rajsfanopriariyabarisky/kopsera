@@ -50,16 +50,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $reason
             );
 
+            $contractStmt = $db->prepare("
+                SELECT c.id
+                FROM demand_tickets dt
+                INNER JOIN contracts c ON dt.contract_id = c.id
+                WHERE dt.id = :tid
+                LIMIT 1
+            ");
+            $contractStmt->execute([':tid' => $ticketId]);
+            $contractRow = $contractStmt->fetch();
+            if ($contractRow) {
+                $db->prepare("
+                    INSERT INTO contract_primers (contract_id, primer_id, allocated_qty, status)
+                    VALUES (:cid, :pid, :qty, 'APPROVED')
+                    ON DUPLICATE KEY UPDATE
+                        allocated_qty = allocated_qty + VALUES(allocated_qty),
+                        status = 'APPROVED'
+                ")->execute([
+                    ':cid' => (int) $contractRow['id'],
+                    ':pid' => $primerId,
+                    ':qty' => $assignQty,
+                ]);
+            }
+
             $db->commit();
             $flashSuccess = 'Klaim kuota ' . $alloc['allocation_lot_code'] . ' disetujui dan siap masuk tahap H-2 Check-In.';
         } elseif ($action === 'manual_assign_quota') {
             $ticketId = (int) ($_POST['ticket_id'] ?? 0);
             $primerId = (int) ($_POST['primer_id'] ?? 0);
+            $batchId = (int) ($_POST['batch_id'] ?? 0);
             $assignQty = round((float) ($_POST['assign_qty'] ?? 0), 2);
             $reason = trim($_POST['audit_reason'] ?? '');
 
             if ($assignQty <= 0) {
                 throw new RuntimeException('Jumlah kuota penugasan harus lebih dari 0.');
+            }
+            if ($batchId <= 0) {
+                throw new RuntimeException('Pilih batch stok Primer untuk alokasi manual.');
             }
             if ($reason === '') {
                 throw new RuntimeException('Alasan penugasan manual wajib diisi untuk jejak audit.');
@@ -88,18 +115,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Koperasi Primer tujuan tidak valid atau belum terverifikasi.');
             }
 
+            $batchStmt = $db->prepare("
+                SELECT pib.*
+                FROM primer_inventory_batches pib
+                INNER JOIN demand_tickets dt ON dt.id = :tid
+                INNER JOIN contracts c ON dt.contract_id = c.id
+                WHERE pib.id = :bid
+                  AND pib.primer_id = :pid
+                  AND pib.product_id = c.product_id
+                  AND pib.status = 'AVAILABLE'
+                  AND pib.available_qty >= :qty
+                  AND pib.grade_label = c.selected_grade
+                LIMIT 1
+                FOR UPDATE
+            ");
+            $batchStmt->execute([
+                ':tid' => $ticketId,
+                ':bid' => $batchId,
+                ':pid' => $primerId,
+                ':qty' => $assignQty,
+            ]);
+            if (!$batchStmt->fetch()) {
+                throw new RuntimeException('Batch tidak tersedia, tidak sesuai produk/Grade, atau stok tidak mencukupi.');
+            }
+
+            $db->prepare("
+                UPDATE primer_inventory_batches
+                SET available_qty = available_qty - :q1,
+                    reserved_qty = reserved_qty + :q2
+                WHERE id = :bid
+            ")->execute([
+                ':q1' => $assignQty,
+                ':q2' => $assignQty,
+                ':bid' => $batchId,
+            ]);
+
             $lotCode = 'LOT-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
             $insAlloc = $db->prepare("
                 INSERT INTO demand_allocations (
-                    allocation_lot_code, ticket_id, primer_id, committed_qty, h2_checkin_status, status
+                    allocation_lot_code, ticket_id, primer_id, batch_id, committed_qty, h2_checkin_status, status
                 ) VALUES (
-                    :lot, :tid, :pid, :qty, 'PENDING', 'APPROVED_BY_SEKUNDER'
+                    :lot, :tid, :pid, :bid, :qty, 'PENDING', 'APPROVED_BY_SEKUNDER'
                 )
             ");
             $insAlloc->execute([
                 ':lot' => $lotCode,
                 ':tid' => $ticketId,
                 ':pid' => $primerId,
+                ':bid' => $batchId,
                 ':qty' => $assignQty,
             ]);
             $newAllocId = (int) $db->lastInsertId();
@@ -267,6 +330,19 @@ $verifiedPrimers = $db->query("
     FROM cooperatives
     WHERE type = 'PRIMER' AND verification_status = 'VERIFIED'
     ORDER BY reliability_score DESC, name ASC
+")->fetchAll();
+
+$availableBatches = $db->query("
+    SELECT pib.id, pib.primer_id, pib.product_id, pib.batch_code,
+           pib.grade_label, pib.available_qty,
+           c.coop_code, c.name AS primer_name,
+           pc.name AS product_name, pc.unit
+    FROM primer_inventory_batches pib
+    INNER JOIN cooperatives c ON c.id = pib.primer_id
+    INNER JOIN products_catalog pc ON pc.id = pib.product_id
+    WHERE pib.status = 'AVAILABLE'
+      AND pib.available_qty > 0
+    ORDER BY c.name ASC, pib.production_date ASC
 ")->fetchAll();
 
 $sqlTickets = "
@@ -1162,6 +1238,17 @@ require_once dirname(__DIR__) . '/includes/header.php';
           <?php foreach ($verifiedPrimers as $vp): ?>
             <option value="<?= (int) $vp['id'] ?>">
               <?= e($vp['coop_code'] . ' — ' . $vp['name'] . ' (Kec. ' . $vp['district'] . ', Skor: ' . number_format((float) $vp['reliability_score'], 0) . ')') ?>
+            </option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Batch Stok Primer yang Dipakai</label>
+        <select name="batch_id" class="form-control" required>
+          <?php foreach ($availableBatches as $batch): ?>
+            <option value="<?= (int) $batch['id'] ?>" data-primer-id="<?= (int) $batch['primer_id'] ?>" data-product-id="<?= (int) $batch['product_id'] ?>">
+              <?= e($batch['primer_name'] . ' — ' . $batch['batch_code'] . ' — ' . $batch['product_name'] . ' Grade ' . $batch['grade_label'] . ' (tersedia ' . number_format((float) $batch['available_qty'], 2, ',', '.') . ' ' . $batch['unit'] . ')') ?>
             </option>
           <?php endforeach; ?>
         </select>

@@ -77,7 +77,7 @@ foreach ($primersRaw as $p) {
 
     $activeProductsCount = (int) $safeScalar(
         $db,
-        "SELECT COUNT(*) FROM primer_commodities WHERE primer_id = :pid AND is_active = 1",
+        "SELECT COUNT(*) FROM primer_product_capabilities WHERE primer_id = :pid AND is_active = 1",
         [':pid' => $pid],
         -1
     );
@@ -116,7 +116,7 @@ $stalePriceCount = (int) $safeScalar(
     $db,
     "SELECT COUNT(*) FROM products_catalog
      WHERE is_active = 1
-       AND (last_price_updated_at IS NULL OR last_price_updated_at < DATE_SUB(NOW(), INTERVAL 24 HOUR))",
+       AND (last_api_updated_at IS NULL OR last_api_updated_at < DATE_SUB(NOW(), INTERVAL 24 HOUR))",
     [],
     0
 );
@@ -124,7 +124,7 @@ if ($stalePriceCount === 0) {
     $stalePriceCount = (int) $safeScalar(
         $db,
         "SELECT COUNT(*) FROM products_catalog
-         WHERE updated_at IS NULL OR updated_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)",
+         WHERE last_api_updated_at IS NULL OR last_api_updated_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)",
         [],
         0
     );
@@ -154,7 +154,7 @@ $activeContractValue = (float) $safeScalar(
 
 $pendingBuyersCount = (int) $safeScalar(
     $db,
-    "SELECT COUNT(*) FROM buyers WHERE kyb_status IN ('PENDING', 'SUBMITTED', 'UNDER_REVIEW')",
+    "SELECT COUNT(*) FROM buyers WHERE verification_status = 'PENDING_VERIFICATION'",
     [],
     0
 );

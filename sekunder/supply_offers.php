@@ -39,18 +39,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Jika dibatalkan/ditolak, kembalikan sisa stok batch yang ter-reservasi
             if ($newStatus === 'CANCELLED' && (float) $offer['remaining_qty'] > 0) {
-                $rem = (float) $offer['remaining_qty'];
-                $db->prepare("
+                $rem = round((float) $offer['remaining_qty'], 2);
+                $batchStmt = $db->prepare("
+                    SELECT id, primer_id, reserved_qty
+                    FROM primer_inventory_batches
+                    WHERE id = :bid AND primer_id = :pid
+                    FOR UPDATE
+                ");
+                $batchStmt->execute([
+                    ':bid' => (int) $offer['batch_id'],
+                    ':pid' => (int) $offer['primer_id'],
+                ]);
+                $batch = $batchStmt->fetch();
+                if (!$batch) {
+                    throw new RuntimeException('Batch untuk sisa offer tidak ditemukan.');
+                }
+                if (round((float) $batch['reserved_qty'], 2) < $rem) {
+                    throw new RuntimeException('Reservasi batch tidak mencukupi untuk mengembalikan sisa offer.');
+                }
+
+                $updBatch = $db->prepare("
                     UPDATE primer_inventory_batches
                     SET available_qty = available_qty + :q1,
-                        reserved_qty = GREATEST(0, reserved_qty - :q2),
+                        reserved_qty = reserved_qty - :q2,
                         status = 'AVAILABLE'
                     WHERE id = :bid
-                ")->execute([
-                    ':q1'  => $rem,
-                    ':q2'  => $rem,
-                    ':bid' => (int) $offer['batch_id'],
+                      AND primer_id = :pid
+                      AND reserved_qty >= :required_qty
+                ");
+                $updBatch->execute([
+                    ':q1'           => $rem,
+                    ':q2'           => $rem,
+                    ':bid'          => (int) $offer['batch_id'],
+                    ':pid'          => (int) $offer['primer_id'],
+                    ':required_qty' => $rem,
                 ]);
+                if ($updBatch->rowCount() !== 1) {
+                    throw new RuntimeException('Reservasi batch berubah atau tidak mencukupi; pembatalan offer dibatalkan.');
+                }
             }
 
             $upd = $db->prepare("
@@ -97,7 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $oStmt->execute([':id' => $offerId]);
             $offer = $oStmt->fetch();
 
-            if (!$offer || !in_array($offer['status'], ['SUBMITTED', 'VERIFIED_OPEN', 'PARTIALLY_ASSIGNED'], true)) {
+            if (!$offer || !in_array($offer['status'], ['VERIFIED_OPEN', 'PARTIALLY_ASSIGNED'], true)) {
                 throw new RuntimeException('Pengajuan suplai tidak tersedia untuk didistribusikan.');
             }
             if ($allocQty > (float) $offer['remaining_qty']) {
@@ -105,9 +131,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $tStmt = $db->prepare("
-                SELECT dt.*, c.product_id
+                SELECT
+                    dt.*,
+                    c.id AS contract_id,
+                    c.primer_id AS contract_primer_id,
+                    c.sekunder_id AS contract_sekunder_id,
+                    c.product_id,
+                    c.selected_grade,
+                    contract_primer.type AS contract_primer_type,
+                    contract_primer.verification_status AS contract_primer_verification_status,
+                    contract_primer.parent_sekunder_id,
+                    contract_sekunder.id AS contract_sekunder_record_id,
+                    contract_sekunder.type AS contract_sekunder_type,
+                    contract_sekunder.verification_status AS contract_sekunder_verification_status
                 FROM demand_tickets dt
                 INNER JOIN contracts c ON dt.contract_id = c.id
+                LEFT JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
+                LEFT JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
                 WHERE dt.id = :tid
                 FOR UPDATE
             ");
@@ -117,11 +157,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$ticket || !in_array($ticket['status'], ['OPEN', 'PARTIALLY_ALLOCATED'], true)) {
                 throw new RuntimeException('Tiket permintaan tidak valid atau kuotanya sudah penuh.');
             }
+            $sekunderId = (int) ($currentUser['cooperative_id'] ?? 0);
+            if ($sekunderId <= 0 || $sekunderId !== (int) ($ticket['contract_sekunder_id'] ?? 0)) {
+                throw new RuntimeException('Akun Sekunder Anda tidak sesuai dengan Sekunder pada kontrak tiket.');
+            }
+            if ((int) $ticket['contract_primer_id'] !== (int) $offer['primer_id']) {
+                throw new RuntimeException('Primer pada offer tidak sama dengan Primer tujuan kontrak.');
+            }
+            if (
+                ($ticket['contract_primer_type'] ?? '') !== 'PRIMER'
+                || ($ticket['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
+            ) {
+                throw new RuntimeException('Primer kontrak tidak bertipe PRIMER atau belum terverifikasi.');
+            }
+            if (
+                (int) ($ticket['contract_sekunder_id'] ?? 0) <= 0
+                || (int) ($ticket['parent_sekunder_id'] ?? 0) <= 0
+                || (int) $ticket['contract_sekunder_id'] !== (int) $ticket['parent_sekunder_id']
+                || (int) ($ticket['contract_sekunder_record_id'] ?? 0) !== (int) $ticket['contract_sekunder_id']
+                || ($ticket['contract_sekunder_type'] ?? '') !== 'SEKUNDER'
+                || ($ticket['contract_sekunder_verification_status'] ?? '') !== 'VERIFIED'
+            ) {
+                throw new RuntimeException('Sekunder kontrak harus VERIFIED dan sesuai dengan Sekunder induk Primer.');
+            }
             if ((int) $ticket['product_id'] !== (int) $offer['product_id']) {
                 throw new RuntimeException('Komoditas/produk pada tiket tidak cocok dengan pengajuan suplai Primer.');
             }
+            if (strcasecmp(trim((string) $ticket['selected_grade']), trim((string) $offer['grade_label'])) !== 0) {
+                throw new RuntimeException('Grade suplai Primer tidak cocok dengan Grade yang diminta Buyer.');
+            }
             if ($allocQty > (float) $ticket['remaining_qty']) {
                 throw new RuntimeException('Volume distribusi melebihi sisa kebutuhan pada tiket tujuan.');
+            }
+
+            $batchStmt = $db->prepare("
+                SELECT id, reserved_qty, grade_label
+                FROM primer_inventory_batches
+                WHERE id = :bid AND primer_id = :pid AND product_id = :prod_id
+                FOR UPDATE
+            ");
+            $batchStmt->execute([
+                ':bid' => (int) $offer['batch_id'],
+                ':pid' => (int) $offer['primer_id'],
+                ':prod_id' => (int) $offer['product_id'],
+            ]);
+            $batch = $batchStmt->fetch();
+            if (!$batch) {
+                throw new RuntimeException('Batch penawaran suplai tidak ditemukan.');
+            }
+            if (strcasecmp(trim((string) $batch['grade_label']), trim((string) $ticket['selected_grade'])) !== 0) {
+                throw new RuntimeException('Grade batch tidak cocok dengan kebutuhan Buyer.');
+            }
+            if ($allocQty > (float) $batch['reserved_qty']) {
+                throw new RuntimeException('Volume distribusi melebihi reservasi batch yang tersedia.');
             }
 
             $lotCode = 'LOT-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
@@ -168,6 +256,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ],
                 $reason
             );
+
+            $db->prepare("
+                INSERT INTO contract_primers (contract_id, primer_id, allocated_qty, status)
+                VALUES (:cid, :pid, :qty, 'APPROVED')
+                ON DUPLICATE KEY UPDATE
+                    allocated_qty = allocated_qty + VALUES(allocated_qty),
+                    status = 'APPROVED'
+            ")->execute([
+                ':cid' => (int) $ticket['contract_id'],
+                ':pid' => (int) $offer['primer_id'],
+                ':qty' => $allocQty,
+            ]);
 
             $db->commit();
             $flashSuccess = 'Suplai ' . $offer['offer_code'] . ' berhasil dipasangkan ke tiket ' . $ticket['ticket_code'] . ' (' . $lotCode . ').';
@@ -734,7 +834,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
               $offeredQty = (float) $of['offered_qty'];
               $remainingQty = (float) $of['remaining_qty'];
               $pctRemaining = $offeredQty > 0 ? min(100, max(0, round(($remainingQty / $offeredQty) * 100, 1))) : 0;
-              $canMatch = in_array($of['status'], ['SUBMITTED', 'VERIFIED_OPEN', 'PARTIALLY_ASSIGNED'], true) && $remainingQty > 0;
+              $canMatch = in_array($of['status'], ['VERIFIED_OPEN', 'PARTIALLY_ASSIGNED'], true) && $remainingQty > 0;
 
               $statusBadge = 'badge-info';
               if ($of['status'] === 'SUBMITTED') {

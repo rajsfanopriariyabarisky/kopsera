@@ -23,7 +23,7 @@ function respondDiscussion(bool $ok, string $message, string $role, bool $isAjax
     $param = $ok ? 'msg=' . urlencode($message) : 'err=' . urlencode($message);
     $fallback = ($role === ROLE_PRIMER)
         ? BASE_URL . '/primer/market_tickets.php'
-        : BASE_URL . '/sekunder/ticket_allocation.php';
+        : BASE_URL . '/sekunder/demand_tickets.php';
     header('Location: ' . $fallback . '?' . $param);
     exit;
 }

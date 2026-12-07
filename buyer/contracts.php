@@ -37,10 +37,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->beginTransaction();
 
             $stmt = $db->prepare("
-                SELECT qi.id, qi.bast_number, qi.bast_status, c.id AS contract_id
-                FROM qc_inspections qi
-                INNER JOIN ticket_allocations ta ON qi.allocation_id = ta.id
-                INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
+                SELECT qi.id, qi.bast_doc_number, qi.buyer_confirmed_at, c.id AS contract_id
+                FROM qc_bast_records qi
+                INNER JOIN demand_allocations da ON qi.allocation_id = da.id
+                INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
                 INNER JOIN contracts c ON dt.contract_id = c.id
                 WHERE qi.id = :qid AND c.buyer_id = :bid
                 FOR UPDATE
@@ -51,12 +51,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$qc) {
                 throw new RuntimeException('Dokumen BAST tidak ditemukan.');
             }
-            if ($qc['bast_status'] === 'CONFIRMED_BY_BUYER') {
+            if (!empty($qc['buyer_confirmed_at'])) {
                 throw new RuntimeException('BAST ini sudah Anda konfirmasi sebelumnya.');
             }
 
-            $updQc = $db->prepare("UPDATE qc_inspections SET bast_status = 'CONFIRMED_BY_BUYER' WHERE id = :qid");
-            $updQc->execute([':qid' => $qcId]);
+            $updQc = $db->prepare("
+                UPDATE qc_bast_records
+                SET buyer_confirmed_at = NOW(), buyer_confirmed_by = :uid
+                WHERE id = :qid
+            ");
+            $updQc->execute([':qid' => $qcId, ':uid' => (int) $currentUser['id']]);
 
             // Cek apakah seluruh tiket pada kontrak ini sudah COMPLETED dan semua BAST terkonfirmasi
             $openTicketsStmt = $db->prepare("
@@ -67,10 +71,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $unconfirmedBastStmt = $db->prepare("
                 SELECT COUNT(*)
-                FROM qc_inspections qi
-                INNER JOIN ticket_allocations ta ON qi.allocation_id = ta.id
-                INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
-                WHERE dt.contract_id = :cid AND qi.bast_status <> 'CONFIRMED_BY_BUYER'
+                FROM qc_bast_records qi
+                INNER JOIN demand_allocations da ON qi.allocation_id = da.id
+                INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
+                WHERE dt.contract_id = :cid
+                  AND qi.stage = 'BUYER_FINAL_BAST'
+                  AND qi.buyer_confirmed_at IS NULL
             ");
             $unconfirmedBastStmt->execute([':cid' => (int) $qc['contract_id']]);
 
@@ -80,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $db->commit();
-            $flashSuccess = 'Berita Acara Serah Terima (' . $qc['bast_number'] . ') berhasil dikonfirmasi diterima.';
+            $flashSuccess = 'Berita Acara Serah Terima (' . $qc['bast_doc_number'] . ') berhasil dikonfirmasi diterima.';
         }
     } catch (Throwable $e) {
         if ($db->inTransaction()) {
@@ -130,11 +136,11 @@ if (!empty($contracts)) {
             dt.ticket_code,
             coop.name AS primer_name,
             p.unit
-        FROM qc_inspections qi
-        INNER JOIN ticket_allocations ta ON qi.allocation_id = ta.id
-        INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
+        FROM qc_bast_records qi
+        INNER JOIN demand_allocations da ON qi.allocation_id = da.id
+        INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
         INNER JOIN contracts c ON dt.contract_id = c.id
-        INNER JOIN cooperatives coop ON ta.primer_id = coop.id
+        INNER JOIN cooperatives coop ON da.primer_id = coop.id
         INNER JOIN products_catalog p ON c.product_id = p.id
         WHERE dt.contract_id IN ($ph)
         ORDER BY qi.inspected_at DESC
@@ -289,7 +295,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
               <?php foreach ($basts as $bs): ?>
                 <tr>
                   <td>
-                    <strong><?= e($bs['bast_number']) ?></strong><br>
+                    <strong><?= e($bs['bast_doc_number']) ?></strong><br>
                     <small style="color: var(--text-muted);"><?= e($bs['inspected_at']) ?></small>
                   </td>
                   <td><?= e($bs['primer_name']) ?></td>
@@ -301,7 +307,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
                   </td>
                   <td><?= e($bs['grade_verified']) ?></td>
                   <td>
-                    <?php if ($bs['bast_status'] === 'CONFIRMED_BY_BUYER'): ?>
+                    <?php if (!empty($bs['buyer_confirmed_at'])): ?>
                       <span class="badge badge-success">DITERIMA & DIKONFIRMASI</span>
                     <?php else: ?>
                       <form method="POST" action="">

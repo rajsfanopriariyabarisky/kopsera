@@ -7,93 +7,11 @@ require_once dirname(__DIR__) . '/includes/masking_helper.php';
 $db = getDB();
 $currentUser = requireAuth([ROLE_PRIMER, ROLE_SEKUNDER]);
 
-// 1. Proses POST: Catat Pemberangkatan Armada & Terbitkan Surat Jalan
+// Endpoint ini hanya merender dokumen; dispatch dilakukan melalui primer/deliveries.php.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    requireValidCsrf();
-
-    $allocationId = (int) ($_POST['allocation_id'] ?? 0);
-    $waybillNo = trim($_POST['waybill_number'] ?? '');
-    $driverInfo = trim($_POST['driver_info'] ?? '');
-    $autoPrint = (($_POST['auto_print'] ?? '0') === '1');
-
-    try {
-        if ($allocationId <= 0 || $waybillNo === '' || $driverInfo === '') {
-            throw new RuntimeException('Nomor surat jalan dan identitas armada/sopir wajib diisi.');
-        }
-
-        $db->beginTransaction();
-
-        if ($currentUser['role'] === ROLE_PRIMER) {
-            $stmt = $db->prepare("
-                SELECT ta.*, dt.id AS ticket_id
-                FROM ticket_allocations ta
-                INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
-                WHERE ta.id = :id AND ta.primer_id = :pid
-                FOR UPDATE
-            ");
-            $stmt->execute([
-                ':id'  => $allocationId,
-                ':pid' => (int) $currentUser['cooperative_id'],
-            ]);
-        } else {
-            $stmt = $db->prepare("
-                SELECT ta.*, dt.id AS ticket_id
-                FROM ticket_allocations ta
-                INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
-                WHERE ta.id = :id
-                FOR UPDATE
-            ");
-            $stmt->execute([':id' => $allocationId]);
-        }
-
-        $alloc = $stmt->fetch();
-        if (!$alloc || !in_array($alloc['status'], ['APPROVED_BY_SEKUNDER', 'READY_TO_SHIP_H2'], true)) {
-            throw new RuntimeException('Alokasi tidak valid atau belum siap diberangkatkan.');
-        }
-
-        $upd = $db->prepare("
-            UPDATE ticket_allocations
-            SET status = 'DISPATCHED',
-                waybill_number = :wb,
-                driver_info = :drv,
-                h2_checked_in_at = COALESCE(h2_checked_in_at, NOW())
-            WHERE id = :id
-        ");
-        $upd->execute([
-            ':wb'  => $waybillNo,
-            ':drv' => $driverInfo,
-            ':id'  => $allocationId,
-        ]);
-
-        $db->prepare("
-            UPDATE demand_tickets
-            SET status = 'IN_DELIVERY'
-            WHERE id = :tid
-              AND status IN ('OPEN', 'PARTIALLY_ALLOCATED', 'FULLY_ALLOCATED', 'APPROVED_BY_SEKUNDER')
-        ")->execute([':tid' => (int) $alloc['ticket_id']]);
-
-        $db->commit();
-
-        if ($autoPrint) {
-            header('Location: ' . BASE_URL . '/actions/generate_surat_jalan.php?allocation_id=' . $allocationId . '&autoprint=1');
-            exit;
-        }
-
-        $redirectBase = ($currentUser['role'] === ROLE_PRIMER)
-            ? BASE_URL . '/primer/deliveries.php'
-            : BASE_URL . '/sekunder/ticket_allocation.php';
-        header('Location: ' . $redirectBase . '?msg=' . urlencode('Surat jalan ' . $waybillNo . ' berhasil diterbitkan.'));
-        exit;
-    } catch (Throwable $e) {
-        if ($db->inTransaction()) {
-            $db->rollBack();
-        }
-        $redirectBase = ($currentUser['role'] === ROLE_PRIMER)
-            ? BASE_URL . '/primer/deliveries.php'
-            : BASE_URL . '/sekunder/ticket_allocation.php';
-        header('Location: ' . $redirectBase . '?err=' . urlencode($e->getMessage()));
-        exit;
-    }
+    http_response_code(405);
+    header('Allow: GET');
+    exit('POST tidak didukung. Gunakan alur pengiriman yang tersedia.');
 }
 
 // 2. Proses GET: Render Dokumen Surat Jalan Siap Cetak
@@ -106,7 +24,7 @@ if ($allocationId <= 0) {
 
 $sql = "
     SELECT
-        ta.*,
+        da.*,
         dt.ticket_code,
         dt.delivery_date,
         dt.delivery_mode,
@@ -123,18 +41,28 @@ $sql = "
         p.sku,
         p.name AS product_name,
         p.unit
-    FROM ticket_allocations ta
-    INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
+    FROM demand_allocations da
+    INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
     INNER JOIN contracts c ON dt.contract_id = c.id
     INNER JOIN buyers b ON c.buyer_id = b.id
-    INNER JOIN cooperatives coop ON ta.primer_id = coop.id
+    INNER JOIN cooperatives coop ON da.primer_id = coop.id
     INNER JOIN products_catalog p ON c.product_id = p.id
-    WHERE ta.id = :id
+    WHERE da.id = :id
 ";
 $params = [':id' => $allocationId];
 if ($currentUser['role'] === ROLE_PRIMER) {
-    $sql .= " AND ta.primer_id = :pid";
+    $sql .= " AND da.primer_id = :pid";
     $params[':pid'] = (int) $currentUser['cooperative_id'];
+} elseif ($currentUser['role'] === ROLE_SEKUNDER) {
+    $sekunderId = filter_var($currentUser['cooperative_id'] ?? null, FILTER_VALIDATE_INT);
+    if ($sekunderId === false || $sekunderId <= 0) {
+        http_response_code(403);
+        echo 'Identitas Koperasi Sekunder tidak valid.';
+        exit;
+    }
+
+    $sql .= " AND c.sekunder_id = :sid";
+    $params[':sid'] = $sekunderId;
 }
 $sql .= " LIMIT 1";
 
@@ -149,7 +77,7 @@ if (!$doc) {
 }
 
 $isWhiteLabel = ($doc['delivery_mode'] === 'DIRECT_DROP_WHITELABEL');
-$waybillNumber = !empty($doc['waybill_number']) ? $doc['waybill_number'] : ('DRAFT-' . $doc['allocation_code']);
+$waybillNumber = 'DRAFT-' . $doc['allocation_lot_code'];
 $autoPrint = (($_GET['autoprint'] ?? '0') === '1');
 ?>
 <!DOCTYPE html>
@@ -297,7 +225,7 @@ $autoPrint = (($_GET['autoprint'] ?? '0') === '1');
       <strong>Pratinjau Dokumen Logistik</strong> — Mode: <?= e($doc['delivery_mode']) ?>
     </div>
     <div style="display: flex; gap: 8px;">
-      <a href="<?= e($currentUser['role'] === ROLE_PRIMER ? BASE_URL . '/primer/deliveries.php' : BASE_URL . '/sekunder/ticket_allocation.php') ?>" class="btn btn-outline">Kembali</a>
+      <a href="<?= e($currentUser['role'] === ROLE_PRIMER ? BASE_URL . '/primer/deliveries.php' : BASE_URL . '/sekunder/demand_tickets.php') ?>" class="btn btn-outline">Kembali</a>
       <button type="button" class="btn" onclick="window.print()">Cetak Surat Jalan</button>
     </div>
   </div>
@@ -334,10 +262,10 @@ $autoPrint = (($_GET['autoprint'] ?? '0') === '1');
         </td>
         <td style="width: 48%;">
           <strong>Detail Pengiriman:</strong><br>
-          Kode Alokasi: <?= e($doc['allocation_code']) ?><br>
+          Kode Alokasi: <?= e($doc['allocation_lot_code']) ?><br>
           Kode Tiket: <?= e($doc['ticket_code']) ?><br>
           Tanggal Kirim: <?= e($doc['delivery_date']) ?><br>
-          Armada / Sopir: <?= e($doc['driver_info'] ?? '-') ?>
+          Armada / Sopir: <?= e('-') ?>
         </td>
       </tr>
     </table>
@@ -389,7 +317,7 @@ $autoPrint = (($_GET['autoprint'] ?? '0') === '1');
           Pengemudi / Pembawa Muatan,
           <div class="sign-space"></div>
           ( ________________________ )<br>
-          <small><?= e($doc['driver_info'] ?? 'Armada Logistik') ?></small>
+          <small><?= e('Armada Logistik') ?></small>
         </td>
         <td>
           Penerima / Petugas QC,

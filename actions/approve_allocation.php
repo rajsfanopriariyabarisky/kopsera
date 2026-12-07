@@ -18,7 +18,7 @@ function respondApprove(bool $ok, string $message, bool $isAjax = false): never
     }
     $_SESSION[$ok ? 'flash_success' : 'flash_error'] = $message;
     $param = $ok ? 'msg=' . urlencode($message) : 'err=' . urlencode($message);
-    header('Location: ' . BASE_URL . '/sekunder/ticket_allocation.php?' . $param);
+    header('Location: ' . BASE_URL . '/sekunder/demand_tickets.php?' . $param);
     exit;
 }
 
@@ -42,10 +42,10 @@ try {
     $db->beginTransaction();
 
     $stmt = $db->prepare("
-        SELECT ta.*, dt.id AS ticket_id, dt.total_qty AS ticket_total_qty, dt.remaining_qty AS ticket_remaining_qty
-        FROM ticket_allocations ta
-        INNER JOIN demand_tickets dt ON ta.ticket_id = dt.id
-        WHERE ta.id = :id
+        SELECT da.*, dt.id AS ticket_id, dt.total_qty AS ticket_total_qty, dt.remaining_qty AS ticket_remaining_qty
+        FROM demand_allocations da
+        INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
+        WHERE da.id = :id
         FOR UPDATE
     ");
     $stmt->execute([':id' => $allocationId]);
@@ -54,26 +54,24 @@ try {
     if (!$alloc) {
         throw new RuntimeException('Data alokasi tidak ditemukan.');
     }
-    if ($alloc['status'] !== 'CLAIMED') {
+    if ($alloc['status'] !== 'LOCKED_BY_PRIMER') {
         throw new RuntimeException('Alokasi ini sudah diproses sebelumnya (Status: ' . $alloc['status'] . ').');
     }
 
     if ($decision === 'APPROVE') {
         $upd = $db->prepare("
-            UPDATE ticket_allocations
-            SET status = 'APPROVED_BY_SEKUNDER',
-                notes = CASE WHEN :note <> '' THEN CONCAT(COALESCE(notes, ''), ' | Sekunder: ', :note) ELSE notes END
+            UPDATE demand_allocations
+            SET status = 'APPROVED_BY_SEKUNDER'
             WHERE id = :id
         ");
         $upd->execute([
-            ':note' => $reviewNotes,
             ':id'   => $allocationId,
         ]);
 
         // Jika kuota tiket sudah 0 dan tidak ada lagi alokasi berstatus CLAIMED, naikkan status tiket
         $pendingClaimsStmt = $db->prepare("
-            SELECT COUNT(*) FROM ticket_allocations
-            WHERE ticket_id = :tid AND status = 'CLAIMED'
+            SELECT COUNT(*) FROM demand_allocations
+            WHERE ticket_id = :tid AND status = 'LOCKED_BY_PRIMER'
         ");
         $pendingClaimsStmt->execute([':tid' => (int) $alloc['ticket_id']]);
 
@@ -83,21 +81,18 @@ try {
         }
 
         $db->commit();
-        respondApprove(true, 'Alokasi ' . $alloc['allocation_code'] . ' disetujui dan siap dijadwalkan untuk H-2 Check-In.', $isAjax);
+        respondApprove(true, 'Alokasi ' . $alloc['allocation_lot_code'] . ' disetujui dan siap dijadwalkan untuk H-2 Check-In.', $isAjax);
     } else {
         $upd = $db->prepare("
-            UPDATE ticket_allocations
-            SET status = 'CANCELLED',
-                notes = CASE WHEN :note <> '' THEN CONCAT(COALESCE(notes, ''), ' | Ditolak Sekunder: ', :note) ELSE notes END
+            UPDATE demand_allocations
+            SET status = 'VETOED',
+                h2_checkin_status = 'DEFAULTED'
             WHERE id = :id
         ");
-        $upd->execute([
-            ':note' => $reviewNotes,
-            ':id'   => $allocationId,
-        ]);
+        $upd->execute([':id' => $allocationId]);
 
         // Kembalikan volume kuota ke demand_tickets
-        $restoredRemaining = round((float) $alloc['ticket_remaining_qty'] + (float) $alloc['allocated_qty'], 2);
+        $restoredRemaining = round((float) $alloc['ticket_remaining_qty'] + (float) $alloc['committed_qty'], 2);
         $restoredStatus = ($restoredRemaining >= (float) $alloc['ticket_total_qty']) ? 'OPEN' : 'PARTIALLY_ALLOCATED';
 
         $db->prepare("
@@ -112,7 +107,7 @@ try {
         ]);
 
         $db->commit();
-        respondApprove(true, 'Alokasi ' . $alloc['allocation_code'] . ' dibatalkan dan kuota dikembalikan ke tiket.', $isAjax);
+        respondApprove(true, 'Alokasi ' . $alloc['allocation_lot_code'] . ' dibatalkan dan kuota dikembalikan ke tiket.', $isAjax);
     }
 } catch (Throwable $e) {
     if ($db->inTransaction()) {
