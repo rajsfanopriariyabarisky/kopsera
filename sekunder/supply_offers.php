@@ -164,6 +164,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ((int) $ticket['contract_primer_id'] !== (int) $offer['primer_id']) {
                 throw new RuntimeException('Primer pada offer tidak sama dengan Primer tujuan kontrak.');
             }
+            if ((int) $ticket['primer_id'] !== (int) $ticket['contract_primer_id']) {
+                throw new RuntimeException('Primer tiket tidak sesuai dengan Primer canonical pada kontrak.');
+            }
             if (
                 ($ticket['contract_primer_type'] ?? '') !== 'PRIMER'
                 || ($ticket['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
@@ -198,7 +201,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
             $batchStmt->execute([
                 ':bid' => (int) $offer['batch_id'],
-                ':pid' => (int) $offer['primer_id'],
+                ':pid' => (int) $ticket['primer_id'],
                 ':prod_id' => (int) $offer['product_id'],
             ]);
             $batch = $batchStmt->fetch();
@@ -225,7 +228,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $insAlloc->execute([
                 ':lot' => $lotCode,
                 ':tid' => $ticketId,
-                ':pid' => (int) $offer['primer_id'],
+                ':pid' => (int) $ticket['primer_id'],
                 ':bid' => (int) $offer['batch_id'],
                 ':oid' => $offerId,
                 ':qty' => $allocQty,
@@ -256,18 +259,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ],
                 $reason
             );
-
-            $db->prepare("
-                INSERT INTO contract_primers (contract_id, primer_id, allocated_qty, status)
-                VALUES (:cid, :pid, :qty, 'APPROVED')
-                ON DUPLICATE KEY UPDATE
-                    allocated_qty = allocated_qty + VALUES(allocated_qty),
-                    status = 'APPROVED'
-            ")->execute([
-                ':cid' => (int) $ticket['contract_id'],
-                ':pid' => (int) $offer['primer_id'],
-                ':qty' => $allocQty,
-            ]);
 
             $db->commit();
             $flashSuccess = 'Suplai ' . $offer['offer_code'] . ' berhasil dipasangkan ke tiket ' . $ticket['ticket_code'] . ' (' . $lotCode . ').';

@@ -185,10 +185,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $insTicket = $db->prepare("
                 INSERT INTO demand_tickets (
-                    ticket_code, contract_id, termin_number, delivery_date, delivery_mode,
+                    ticket_code, contract_id, primer_id, termin_number, delivery_date, delivery_mode,
                     total_qty, remaining_qty, primer_unit_price, status
                 ) VALUES (
-                    :tcode, :cid, :tnum, :ddate, :dmode,
+                    :tcode, :cid, :primer_id, :tnum, :ddate, :dmode,
                     :tqty, :rqty, :pprice, 'OPEN'
                 )
             ");
@@ -208,6 +208,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $insTicket->execute([
                     ':tcode'  => $ticketCode,
                     ':cid'    => $contractId,
+                    ':primer_id' => (int) $contract['primer_id'],
                     ':tnum'   => $i,
                     ':ddate'  => $deliveryDate,
                     ':dmode'  => $deliveryMode,

@@ -7,6 +7,21 @@ $db = getDB();
 $currentUser = requireAuth([ROLE_SEKUNDER]);
 $pageTitle = 'Jaringan Koperasi Primer Garut';
 
+$sekunderCoopId = (int) ($currentUser['cooperative_id'] ?? 0);
+$sekunderStmt = $db->prepare("
+    SELECT id
+    FROM cooperatives
+    WHERE id = :id
+      AND type = 'SEKUNDER'
+      AND verification_status = 'VERIFIED'
+    LIMIT 1
+");
+$sekunderStmt->execute([':id' => $sekunderCoopId]);
+if (!$sekunderStmt->fetchColumn()) {
+    http_response_code(403);
+    exit('403 Forbidden - Identitas Koperasi Sekunder tidak valid.');
+}
+
 $flashSuccess = '';
 $flashError = '';
 
@@ -31,14 +46,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Alasan perubahan wajib diisi untuk jejak audit.');
             }
 
-            $oldStmt = $db->prepare("SELECT * FROM cooperatives WHERE id = :id AND type = 'PRIMER' LIMIT 1");
-            $oldStmt->execute([':id' => $primerId]);
+            $db->beginTransaction();
+
+            $oldStmt = $db->prepare("
+                SELECT *
+                FROM cooperatives
+                WHERE id = :id
+                  AND type = 'PRIMER'
+                  AND parent_sekunder_id = :sid
+                LIMIT 1
+                FOR UPDATE
+            ");
+            $oldStmt->execute([
+                ':id' => $primerId,
+                ':sid' => $sekunderCoopId,
+            ]);
             $oldPrimer = $oldStmt->fetch();
             if (!$oldPrimer) {
-                throw new RuntimeException('Data Koperasi Primer tidak ditemukan.');
+                throw new RuntimeException('Data Koperasi Primer tidak ditemukan atau bukan milik Koperasi Sekunder Anda.');
             }
-
-            $db->beginTransaction();
 
             $upd = $db->prepare("
                 UPDATE cooperatives
@@ -48,6 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     bank_account_holder = :bank_holder,
                     verified_at = IF(:status_chk = 'VERIFIED' AND verified_at IS NULL, NOW(), verified_at)
                 WHERE id = :id AND type = 'PRIMER'
+                  AND parent_sekunder_id = :sid
             ");
             $upd->execute([
                 ':status'      => $newStatus,
@@ -56,6 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':bank_holder' => $bankAccHolder !== '' ? $bankAccHolder : null,
                 ':status_chk'  => $newStatus,
                 ':id'          => $primerId,
+                ':sid'         => $sekunderCoopId,
             ]);
 
             // Jika rekening kliring baru dilengkapi, ubah status settlement PENDING_BANK_DATA menjadi PENDING_TRANSFER
@@ -113,10 +141,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $insCoop = $db->prepare("
                 INSERT INTO cooperatives (
                     coop_code, name, type, member_count, legal_doc_number, nib,
-                    district, regency, address, contact_phones, email, verification_status, verified_at
+                    district, regency, address, contact_phones, email, parent_sekunder_id,
+                    verification_status, verified_at
                 ) VALUES (
                     :code, :name, 'PRIMER', :members, :legal, :nib,
-                    :district, 'Kabupaten Garut', :address, :phones, :email, 'VERIFIED', NOW()
+                    :district, 'Kabupaten Garut', :address, :phones, :email, :sid, 'VERIFIED', NOW()
                 )
             ");
             $insCoop->execute([
@@ -129,6 +158,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':address'  => $address,
                 ':phones'   => $phones,
                 ':email'    => $email,
+                ':sid'      => $sekunderCoopId,
             ]);
             $newCoopId = (int) $db->lastInsertId();
 
@@ -167,14 +197,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // Ambil Daftar Primer + Kapabilitas Produknya
-$primers = $db->query("
+$primerStmt = $db->prepare("
     SELECT *
     FROM cooperatives
     WHERE type = 'PRIMER'
+      AND parent_sekunder_id = :sid
     ORDER BY id ASC
-")->fetchAll();
+");
+$primerStmt->execute([':sid' => $sekunderCoopId]);
+$primers = $primerStmt->fetchAll();
 
-$capStmt = $db->query("
+$capStmt = $db->prepare("
     SELECT
         ppc.*,
         pc.name AS product_name,
@@ -182,9 +215,13 @@ $capStmt = $db->query("
         pc.unit
     FROM primer_product_capabilities ppc
     INNER JOIN products_catalog pc ON ppc.product_id = pc.id
+    INNER JOIN cooperatives primer ON primer.id = ppc.primer_id
+       AND primer.type = 'PRIMER'
+       AND primer.parent_sekunder_id = :sid
     WHERE ppc.is_active = 1
     ORDER BY ppc.primer_id ASC, pc.category_type ASC
 ");
+$capStmt->execute([':sid' => $sekunderCoopId]);
 $capabilitiesByPrimer = [];
 foreach ($capStmt->fetchAll() as $cap) {
     $capabilitiesByPrimer[(int) $cap['primer_id']][] = $cap;

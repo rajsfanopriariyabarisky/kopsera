@@ -7,6 +7,21 @@ $db = getDB();
 $currentUser = requireAuth([ROLE_SEKUNDER]);
 $pageTitle = 'Verifikasi Invoice & Split-Ledger';
 
+$sekunderCoopId = (int) ($currentUser['cooperative_id'] ?? 0);
+$sekunderStmt = $db->prepare("
+    SELECT id
+    FROM cooperatives
+    WHERE id = :id
+      AND type = 'SEKUNDER'
+      AND verification_status = 'VERIFIED'
+    LIMIT 1
+");
+$sekunderStmt->execute([':id' => $sekunderCoopId]);
+if ($sekunderCoopId <= 0 || !$sekunderStmt->fetchColumn()) {
+    http_response_code(403);
+    exit('403 Forbidden - Identitas Koperasi Sekunder tidak valid.');
+}
+
 $flashSuccess = '';
 $flashError = '';
 
@@ -26,70 +41,251 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->beginTransaction();
 
             $stmt = $db->prepare("
-                SELECT i.*, c.buyer_id, c.status AS contract_status, b.tier AS buyer_tier
+                SELECT
+                    i.*,
+                    c.buyer_id,
+                    c.primer_id AS contract_primer_id,
+                    c.sekunder_id AS contract_sekunder_id,
+                    c.status AS contract_status,
+                    b.tier AS buyer_tier,
+                    dt.id AS linked_ticket_id,
+                    dt.contract_id AS ticket_contract_id,
+                    dt.primer_id AS ticket_primer_id,
+                    contract_sekunder.type AS contract_sekunder_type,
+                    contract_sekunder.verification_status AS contract_sekunder_verification_status,
+                    contract_primer.type AS contract_primer_type,
+                    contract_primer.verification_status AS contract_primer_verification_status,
+                    contract_primer.parent_sekunder_id AS contract_primer_parent_sekunder_id
                 FROM invoices i
                 INNER JOIN contracts c ON i.contract_id = c.id
                 INNER JOIN buyers b ON c.buyer_id = b.id
+                INNER JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
+                LEFT JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
+                LEFT JOIN demand_tickets dt ON dt.id = i.ticket_id
                 WHERE i.id = :id
+                  AND c.sekunder_id = :sekunder_id
                 FOR UPDATE
             ");
-            $stmt->execute([':id' => $invoiceId]);
+            $stmt->execute([
+                ':id' => $invoiceId,
+                ':sekunder_id' => $sekunderCoopId,
+            ]);
             $inv = $stmt->fetch();
 
             if (!$inv) {
                 throw new RuntimeException('Data invoice tidak ditemukan.');
             }
+            if (
+                (int) $inv['contract_sekunder_id'] !== $sekunderCoopId
+                || ($inv['contract_sekunder_type'] ?? '') !== 'SEKUNDER'
+                || ($inv['contract_sekunder_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($inv['contract_primer_id'] ?? 0) <= 0
+                || ($inv['contract_primer_type'] ?? '') !== 'PRIMER'
+                || ($inv['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($inv['contract_primer_parent_sekunder_id'] ?? 0) !== $sekunderCoopId
+            ) {
+                throw new RuntimeException('Relasi Sekunder dan Primer pada kontrak tidak valid.');
+            }
+            if (
+                $inv['ticket_id'] !== null
+                && (
+                    (int) ($inv['linked_ticket_id'] ?? 0) <= 0
+                    || (int) $inv['ticket_contract_id'] !== (int) $inv['contract_id']
+                    || (int) $inv['ticket_primer_id'] !== (int) $inv['contract_primer_id']
+                )
+            ) {
+                throw new RuntimeException('Ticket invoice tidak konsisten dengan kontrak kanonis.');
+            }
             if ($inv['payment_status'] === 'PAID_VERIFIED') {
                 throw new RuntimeException('Invoice ini sudah berstatus lunas terverifikasi (PAID_VERIFIED).');
+            }
+            if (!in_array($inv['payment_status'], ['UNPAID', 'PARTIAL', 'OVERDUE'], true)) {
+                throw new RuntimeException('Status invoice tidak valid untuk diverifikasi lunas.');
             }
 
             // 1. Tandai Invoice Lunas Terverifikasi
             $updInv = $db->prepare("
-                UPDATE invoices
-                SET payment_status = 'PAID_VERIFIED',
-                    verified_by = :uid,
-                    verified_at = NOW()
-                WHERE id = :id
+                UPDATE invoices i
+                INNER JOIN contracts c ON c.id = i.contract_id
+                SET i.payment_status = 'PAID_VERIFIED',
+                    i.verified_by = :uid,
+                    i.verified_at = NOW()
+                WHERE i.id = :id
+                  AND c.sekunder_id = :sekunder_id
+                  AND i.payment_status = :previous_status
             ");
-            $updInv->execute([':uid' => (int) $currentUser['id'], ':id' => $invoiceId]);
+            $updInv->execute([
+                ':uid' => (int) $currentUser['id'],
+                ':id' => $invoiceId,
+                ':sekunder_id' => $sekunderCoopId,
+                ':previous_status' => $inv['payment_status'],
+            ]);
+            if ($updInv->rowCount() !== 1) {
+                throw new RuntimeException('Status invoice berubah atau gagal diperbarui; verifikasi dibatalkan.');
+            }
 
             // 2. Jika ini Invoice DOWN_PAYMENT untuk Kontrak WAITING_DP, aktifkan kontrak
             if ($inv['invoice_type'] === 'DOWN_PAYMENT' && $inv['contract_status'] === 'WAITING_DP') {
-                $db->prepare("UPDATE contracts SET status = 'ACTIVE' WHERE id = :cid")
-                   ->execute([':cid' => (int) $inv['contract_id']]);
+                $updContract = $db->prepare("
+                    UPDATE contracts
+                    SET status = 'ACTIVE'
+                    WHERE id = :cid
+                      AND sekunder_id = :sekunder_id
+                      AND status = 'WAITING_DP'
+                ");
+                $updContract->execute([
+                    ':cid' => (int) $inv['contract_id'],
+                    ':sekunder_id' => $sekunderCoopId,
+                ]);
+                if ($updContract->rowCount() !== 1) {
+                    throw new RuntimeException('Status kontrak berubah atau gagal diaktifkan; verifikasi dibatalkan.');
+                }
             }
 
             // 3. Jika Buyer Tier 2 TOP melunasi FINAL_SETTLEMENT, pulihkan plafon kreditnya
             if ($inv['buyer_tier'] === 'TIER_2_TOP' && $inv['invoice_type'] === 'FINAL_SETTLEMENT') {
                 $db->prepare("
-                    UPDATE buyers
+                    UPDATE buyers AS buyer
                     SET current_exposure = GREATEST(0, current_exposure - :amt)
-                    WHERE id = :bid
+                    WHERE buyer.id = :bid
+                      AND EXISTS (
+                          SELECT 1
+                          FROM contracts c
+                          WHERE c.id = :cid
+                            AND c.buyer_id = buyer.id
+                            AND c.sekunder_id = :sekunder_id
+                      )
                 ")->execute([
                     ':amt' => (float) $inv['gross_amount'],
                     ':bid' => (int) $inv['buyer_id'],
+                    ':cid' => (int) $inv['contract_id'],
+                    ':sekunder_id' => $sekunderCoopId,
                 ]);
             }
 
             // 4. Perbarui status Split-Ledger yang terhubung dengan invoice ini
             $ledgersStmt = $db->prepare("
-                SELECT sl.id, sl.recipient_type, coop.bank_account_number
+                SELECT
+                    sl.id,
+                    sl.recipient_type,
+                    sl.disbursement_status,
+                    sl.cooperative_id,
+                    sl.allocation_id,
+                    recipient.id AS recipient_id,
+                    recipient.type AS recipient_coop_type,
+                    recipient.verification_status AS recipient_verification_status,
+                    recipient.bank_account_number,
+                    i.ticket_id AS invoice_ticket_id,
+                    da.id AS allocation_row_id,
+                    da.ticket_id AS allocation_ticket_id,
+                    da.primer_id AS allocation_primer_id,
+                    dt.id AS ticket_row_id,
+                    dt.contract_id AS ticket_contract_id,
+                    dt.primer_id AS ticket_primer_id,
+                    c.id AS contract_id,
+                    c.primer_id AS contract_primer_id,
+                    c.sekunder_id AS contract_sekunder_id
                 FROM settlement_ledgers sl
-                INNER JOIN cooperatives coop ON sl.cooperative_id = coop.id
+                INNER JOIN invoices i ON i.id = sl.invoice_id
+                INNER JOIN contracts c ON c.id = i.contract_id
+                LEFT JOIN cooperatives recipient ON recipient.id = sl.cooperative_id
+                LEFT JOIN demand_allocations da ON da.id = sl.allocation_id
+                LEFT JOIN demand_tickets dt ON dt.id = COALESCE(da.ticket_id, i.ticket_id)
                 WHERE sl.invoice_id = :inv_id
-                  AND sl.disbursement_status <> 'TRANSFERRED'
+                  AND c.sekunder_id = :sekunder_id
                 FOR UPDATE
             ");
-            $ledgersStmt->execute([':inv_id' => $invoiceId]);
+            $ledgersStmt->execute([
+                ':inv_id' => $invoiceId,
+                ':sekunder_id' => $sekunderCoopId,
+            ]);
 
-            $updLedger = $db->prepare("UPDATE settlement_ledgers SET disbursement_status = :st WHERE id = :id");
+            $updLedger = $db->prepare("
+                UPDATE settlement_ledgers sl
+                INNER JOIN invoices i ON i.id = sl.invoice_id
+                INNER JOIN contracts c ON c.id = i.contract_id
+                SET sl.disbursement_status = :next_status
+                WHERE sl.id = :id
+                  AND sl.invoice_id = :invoice_id
+                  AND c.sekunder_id = :sekunder_id
+                  AND sl.disbursement_status = :previous_status
+            ");
             foreach ($ledgersStmt->fetchAll() as $lg) {
-                if ($lg['recipient_type'] === 'PRIMER_NET') {
-                    $nextSt = !empty($lg['bank_account_number']) ? 'PENDING_TRANSFER' : 'PENDING_BANK_DATA';
-                } else {
-                    $nextSt = 'TRANSFERRED';
+                if (!in_array($lg['recipient_type'], ['PRIMER_NET', 'SEKUNDER_FEE', 'KOPERASI_RESERVE'], true)) {
+                    throw new RuntimeException('Jenis penerima settlement ledger tidak valid.');
                 }
-                $updLedger->execute([':st' => $nextSt, ':id' => (int) $lg['id']]);
+                if (
+                    ($lg['allocation_id'] !== null && (
+                        (int) ($lg['allocation_row_id'] ?? 0) <= 0
+                        || (int) ($lg['allocation_ticket_id'] ?? 0) <= 0
+                        || (int) ($lg['allocation_primer_id'] ?? 0) !== (int) $lg['contract_primer_id']
+                        || (int) ($lg['ticket_row_id'] ?? 0) <= 0
+                        || (int) $lg['allocation_ticket_id'] !== (int) $lg['ticket_row_id']
+                    ))
+                    || ($lg['ticket_row_id'] !== null && (
+                        (int) $lg['ticket_contract_id'] !== (int) $lg['contract_id']
+                        || (int) $lg['ticket_primer_id'] !== (int) $lg['contract_primer_id']
+                    ))
+                    || ($lg['invoice_ticket_id'] !== null && (
+                        (int) ($lg['ticket_row_id'] ?? 0) <= 0
+                        || (int) $lg['invoice_ticket_id'] !== (int) $lg['ticket_row_id']
+                    ))
+                ) {
+                    throw new RuntimeException('Relasi Primer pada settlement ledger tidak konsisten dengan ticket dan kontrak.');
+                }
+                if (
+                    in_array($lg['recipient_type'], ['SEKUNDER_FEE', 'KOPERASI_RESERVE'], true)
+                    && (
+                        (int) ($lg['recipient_id'] ?? 0) <= 0
+                        || (int) $lg['cooperative_id'] !== (int) $lg['contract_sekunder_id']
+                        || ($lg['recipient_coop_type'] ?? '') !== 'SEKUNDER'
+                        || ($lg['recipient_verification_status'] ?? '') !== 'VERIFIED'
+                    )
+                ) {
+                    throw new RuntimeException('Penerima fee atau reserve tidak sesuai dengan Koperasi Sekunder kontrak.');
+                }
+                if (
+                    $lg['recipient_type'] === 'PRIMER_NET'
+                    && (
+                        (int) ($lg['recipient_id'] ?? 0) <= 0
+                        || (int) $lg['cooperative_id'] !== (int) $lg['contract_primer_id']
+                    )
+                ) {
+                    throw new RuntimeException('Penerima Primer pada ledger tidak sesuai dengan Primer kontrak.');
+                }
+                if (
+                    $lg['recipient_type'] === 'PRIMER_NET'
+                    && $lg['disbursement_status'] === 'TRANSFERRED'
+                    && $inv['payment_status'] !== 'PAID_VERIFIED'
+                ) {
+                    throw new RuntimeException('Ledger Primer sudah tercatat cair sebelum invoice PAID_VERIFIED; verifikasi dihentikan untuk rekonsiliasi.');
+                }
+                if ($lg['recipient_type'] === 'PRIMER_NET') {
+                    if (!in_array($lg['disbursement_status'], ['PENDING_TRANSFER', 'PENDING_BANK_DATA'], true)) {
+                        throw new RuntimeException('Status ledger Primer tidak valid untuk diperbarui saat verifikasi invoice.');
+                    }
+                    $nextSt = !empty($lg['bank_account_number']) ? 'PENDING_TRANSFER' : 'PENDING_BANK_DATA';
+                } elseif ($lg['disbursement_status'] === 'PENDING_TRANSFER') {
+                    $nextSt = 'ALLOCATED';
+                } elseif ($lg['disbursement_status'] === 'ALLOCATED') {
+                    $nextSt = 'ALLOCATED';
+                } elseif ($lg['disbursement_status'] === 'TRANSFERRED') {
+                    $nextSt = 'TRANSFERRED';
+                } else {
+                    throw new RuntimeException('Status ledger fee atau reserve tidak valid untuk diperbarui saat verifikasi invoice.');
+                }
+                if ($lg['disbursement_status'] !== $nextSt) {
+                    $updLedger->execute([
+                        ':next_status' => $nextSt,
+                        ':id' => (int) $lg['id'],
+                        ':invoice_id' => $invoiceId,
+                        ':sekunder_id' => $sekunderCoopId,
+                        ':previous_status' => $lg['disbursement_status'],
+                    ]);
+                    if ($updLedger->rowCount() !== 1) {
+                        throw new RuntimeException('Status settlement ledger berubah atau gagal diperbarui.');
+                    }
+                }
             }
 
             writeAuditLog(
@@ -119,22 +315,86 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $lStmt = $db->prepare("
                 SELECT
                     sl.*,
+                    coop.id AS recipient_id,
                     coop.name AS primer_name,
                     coop.bank_account_number,
                     inv.payment_status AS invoice_payment_status,
-                    da.ticket_id
+                    inv.contract_id AS invoice_contract_id,
+                    inv.ticket_id AS invoice_ticket_id,
+                    c.sekunder_id AS contract_sekunder_id,
+                    c.primer_id AS contract_primer_id,
+                    contract_sekunder.type AS contract_sekunder_type,
+                    contract_sekunder.verification_status AS contract_sekunder_verification_status,
+                    contract_primer.type AS contract_primer_type,
+                    contract_primer.verification_status AS contract_primer_verification_status,
+                    contract_primer.parent_sekunder_id AS contract_primer_parent_sekunder_id,
+                    da.id AS allocation_row_id,
+                    da.ticket_id AS allocation_ticket_id,
+                    da.primer_id AS allocation_primer_id,
+                    dt.id AS ticket_id,
+                    dt.contract_id AS ticket_contract_id,
+                    dt.primer_id AS ticket_primer_id,
+                    dt.status AS ticket_status
                 FROM settlement_ledgers sl
-                INNER JOIN cooperatives coop ON sl.cooperative_id = coop.id
                 INNER JOIN invoices inv ON sl.invoice_id = inv.id
+                INNER JOIN contracts c ON inv.contract_id = c.id
+                INNER JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
+                LEFT JOIN cooperatives coop ON sl.cooperative_id = coop.id
+                LEFT JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
                 LEFT JOIN demand_allocations da ON sl.allocation_id = da.id
+                LEFT JOIN demand_tickets dt ON dt.id = COALESCE(da.ticket_id, inv.ticket_id)
                 WHERE sl.id = :id
+                  AND c.sekunder_id = :sekunder_id
                 FOR UPDATE
             ");
-            $lStmt->execute([':id' => $ledgerId]);
+            $lStmt->execute([
+                ':id' => $ledgerId,
+                ':sekunder_id' => $sekunderCoopId,
+            ]);
             $ledger = $lStmt->fetch();
 
             if (!$ledger || $ledger['recipient_type'] !== 'PRIMER_NET') {
                 throw new RuntimeException('Entri pencairan dana Primer tidak ditemukan.');
+            }
+            if (
+                (int) $ledger['contract_sekunder_id'] !== $sekunderCoopId
+                || ($ledger['contract_sekunder_type'] ?? '') !== 'SEKUNDER'
+                || ($ledger['contract_sekunder_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($ledger['contract_primer_id'] ?? 0) <= 0
+                || ($ledger['contract_primer_type'] ?? '') !== 'PRIMER'
+                || ($ledger['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($ledger['contract_primer_parent_sekunder_id'] ?? 0) !== $sekunderCoopId
+                || (int) ($ledger['recipient_id'] ?? 0) !== (int) $ledger['cooperative_id']
+                || (int) $ledger['cooperative_id'] !== (int) $ledger['contract_primer_id']
+            ) {
+                throw new RuntimeException('Penerima Primer atau relasi tenant pada settlement ledger tidak valid.');
+            }
+            if (
+                $ledger['allocation_id'] === null
+                || (int) ($ledger['allocation_row_id'] ?? 0) <= 0
+                || (int) ($ledger['allocation_ticket_id'] ?? 0) <= 0
+                || (int) ($ledger['ticket_id'] ?? 0) <= 0
+            ) {
+                throw new RuntimeException('Pencairan PRIMER_NET wajib memiliki allocation, ticket, dan kontrak yang valid.');
+            }
+            if (
+                ($ledger['allocation_id'] !== null && (
+                    (int) ($ledger['allocation_row_id'] ?? 0) <= 0
+                    || (int) ($ledger['allocation_ticket_id'] ?? 0) <= 0
+                    || (int) ($ledger['allocation_primer_id'] ?? 0) !== (int) $ledger['contract_primer_id']
+                    || (int) ($ledger['ticket_id'] ?? 0) <= 0
+                    || (int) $ledger['allocation_ticket_id'] !== (int) $ledger['ticket_id']
+                ))
+                || ($ledger['ticket_id'] !== null && (
+                    (int) $ledger['ticket_contract_id'] !== (int) $ledger['invoice_contract_id']
+                    || (int) $ledger['ticket_primer_id'] !== (int) $ledger['contract_primer_id']
+                ))
+                || ($ledger['invoice_ticket_id'] !== null && (
+                    (int) ($ledger['ticket_id'] ?? 0) <= 0
+                    || (int) $ledger['invoice_ticket_id'] !== (int) $ledger['ticket_id']
+                ))
+            ) {
+                throw new RuntimeException('Relasi allocation, ticket, invoice, dan kontrak pada ledger tidak konsisten.');
             }
             if ($ledger['invoice_payment_status'] !== 'PAID_VERIFIED') {
                 throw new RuntimeException('Tagihan Buyer terkait belum berstatus PAID_VERIFIED. Verifikasi pembayaran Buyer terlebih dahulu.');
@@ -142,35 +402,113 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($ledger['disbursement_status'] === 'TRANSFERRED') {
                 throw new RuntimeException('Dana ledger ini sudah berstatus TRANSFERRED.');
             }
+            if (!in_array($ledger['disbursement_status'], ['PENDING_TRANSFER', 'PENDING_BANK_DATA'], true)) {
+                throw new RuntimeException('Status pencairan ledger tidak valid untuk ditransfer.');
+            }
             if (empty($ledger['bank_account_number'])) {
                 throw new RuntimeException('Rekening bank Koperasi Primer belum dilengkapi. Lengkapi di menu 5 Koperasi Primer.');
             }
 
             $upd = $db->prepare("
-                UPDATE settlement_ledgers
-                SET disbursement_status = 'TRANSFERRED',
-                    transfer_ref = :ref
-                WHERE id = :id
+                UPDATE settlement_ledgers sl
+                INNER JOIN invoices inv ON inv.id = sl.invoice_id
+                INNER JOIN contracts c ON c.id = inv.contract_id
+                SET sl.disbursement_status = 'TRANSFERRED',
+                    sl.transfer_ref = :ref
+                WHERE sl.id = :id
+                  AND sl.invoice_id = :invoice_id
+                  AND sl.recipient_type = 'PRIMER_NET'
+                  AND sl.cooperative_id = :primer_id
+                  AND c.sekunder_id = :sekunder_id
+                  AND inv.payment_status = 'PAID_VERIFIED'
+                  AND sl.disbursement_status = :previous_status
             ");
-            $upd->execute([':ref' => $transferRef, ':id' => $ledgerId]);
+            $upd->execute([
+                ':ref' => $transferRef,
+                ':id' => $ledgerId,
+                ':invoice_id' => (int) $ledger['invoice_id'],
+                ':primer_id' => (int) $ledger['contract_primer_id'],
+                ':sekunder_id' => $sekunderCoopId,
+                ':previous_status' => $ledger['disbursement_status'],
+            ]);
+            if ($upd->rowCount() !== 1) {
+                throw new RuntimeException('Status ledger berubah atau pencairan gagal dicatat; transaksi dibatalkan.');
+            }
 
             // Jika seluruh pencairan Primer pada tiket ini sudah TRANSFERRED, naikkan status tiket ke SETTLED
             if (!empty($ledger['ticket_id'])) {
-                $unsettledStmt = $db->prepare("
-                    SELECT COUNT(*)
+                $ticketLedgersStmt = $db->prepare("
+                    SELECT
+                        sl.id,
+                        sl.disbursement_status,
+                        sl.cooperative_id,
+                        sl.allocation_id,
+                        inv.payment_status AS invoice_payment_status,
+                        da.id AS allocation_row_id,
+                        da.ticket_id AS allocation_ticket_id,
+                        da.primer_id AS allocation_primer_id,
+                        inv.ticket_id AS invoice_ticket_id,
+                        dt.id AS ticket_id,
+                        dt.contract_id AS ticket_contract_id,
+                        dt.primer_id AS ticket_primer_id,
+                        c.id AS contract_id,
+                        c.primer_id AS contract_primer_id
                     FROM settlement_ledgers sl
-                    INNER JOIN demand_allocations da ON sl.allocation_id = da.id
-                    WHERE da.ticket_id = :tid
+                    INNER JOIN invoices inv ON inv.id = sl.invoice_id
+                    INNER JOIN contracts c ON c.id = inv.contract_id
+                    LEFT JOIN demand_allocations da ON sl.allocation_id = da.id
+                    INNER JOIN demand_tickets dt ON dt.id = COALESCE(da.ticket_id, inv.ticket_id)
+                    WHERE dt.id = :tid
+                      AND c.sekunder_id = :sekunder_id
                       AND sl.recipient_type = 'PRIMER_NET'
-                      AND sl.disbursement_status <> 'TRANSFERRED'
+                    ORDER BY sl.id
+                    FOR UPDATE
                 ");
-                $unsettledStmt->execute([':tid' => (int) $ledger['ticket_id']]);
-                if ((int) $unsettledStmt->fetchColumn() === 0) {
-                    $db->prepare("
-                        UPDATE demand_tickets
-                        SET status = 'SETTLED'
-                        WHERE id = :tid AND status = 'QC_COMPLETED'
-                    ")->execute([':tid' => (int) $ledger['ticket_id']]);
+                $ticketLedgersStmt->execute([
+                    ':tid' => (int) $ledger['ticket_id'],
+                    ':sekunder_id' => $sekunderCoopId,
+                ]);
+                $ticketLedgers = $ticketLedgersStmt->fetchAll();
+                $allLedgersTransferred = true;
+                $allInvoicesPaid = true;
+                foreach ($ticketLedgers as $ticketLedger) {
+                    if (
+                        (int) $ticketLedger['ticket_contract_id'] !== (int) $ticketLedger['contract_id']
+                        || (int) $ticketLedger['ticket_primer_id'] !== (int) $ticketLedger['contract_primer_id']
+                        || (int) $ticketLedger['cooperative_id'] !== (int) $ticketLedger['contract_primer_id']
+                        || ($ticketLedger['invoice_ticket_id'] !== null
+                            && (int) $ticketLedger['invoice_ticket_id'] !== (int) $ticketLedger['ticket_id'])
+                        || ($ticketLedger['allocation_id'] !== null && (
+                            (int) ($ticketLedger['allocation_row_id'] ?? 0) <= 0
+                            || (int) $ticketLedger['allocation_ticket_id'] !== (int) $ticketLedger['ticket_id']
+                            || (int) $ticketLedger['allocation_primer_id'] !== (int) $ticketLedger['ticket_primer_id']
+                        ))
+                    ) {
+                        throw new RuntimeException('Relasi Primer pada settlement ticket tidak konsisten.');
+                    }
+                    if ($ticketLedger['disbursement_status'] !== 'TRANSFERRED') {
+                        $allLedgersTransferred = false;
+                    }
+                    if ($ticketLedger['invoice_payment_status'] !== 'PAID_VERIFIED') {
+                        $allInvoicesPaid = false;
+                    }
+                }
+                if ($allLedgersTransferred && $allInvoicesPaid && $ledger['ticket_status'] === 'QC_COMPLETED') {
+                    $updTicket = $db->prepare("
+                        UPDATE demand_tickets dt
+                        INNER JOIN contracts c ON c.id = dt.contract_id
+                        SET dt.status = 'SETTLED'
+                        WHERE dt.id = :tid
+                          AND c.sekunder_id = :sekunder_id
+                          AND dt.status = 'QC_COMPLETED'
+                    ");
+                    $updTicket->execute([
+                        ':tid' => (int) $ledger['ticket_id'],
+                        ':sekunder_id' => $sekunderCoopId,
+                    ]);
+                    if ($updTicket->rowCount() !== 1) {
+                        throw new RuntimeException('Status ticket berubah atau gagal diperbarui menjadi SETTLED.');
+                    }
                 }
             }
 
@@ -202,20 +540,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$invoices = $db->query("
+$invoicesStmt = $db->prepare("
     SELECT
         i.*,
         c.contract_number,
         b.company_name AS buyer_name,
-        dt.ticket_code
+        dt.ticket_code,
+        c.primer_id AS contract_primer_id
     FROM invoices i
     INNER JOIN contracts c ON i.contract_id = c.id
     INNER JOIN buyers b ON c.buyer_id = b.id
+    INNER JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
+    INNER JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
     LEFT JOIN demand_tickets dt ON i.ticket_id = dt.id
+    WHERE c.sekunder_id = :sekunder_id
+      AND contract_sekunder.type = 'SEKUNDER'
+      AND contract_sekunder.verification_status = 'VERIFIED'
+      AND contract_primer.type = 'PRIMER'
+      AND contract_primer.verification_status = 'VERIFIED'
+      AND contract_primer.parent_sekunder_id = c.sekunder_id
+      AND (
+          i.ticket_id IS NULL
+          OR (
+              dt.id IS NOT NULL
+              AND dt.contract_id = c.id
+              AND dt.primer_id = c.primer_id
+          )
+      )
     ORDER BY FIELD(i.payment_status, 'OVERDUE', 'UNPAID', 'PARTIAL', 'PAID_VERIFIED'), i.created_at DESC
-")->fetchAll();
+");
+$invoicesStmt->execute([':sekunder_id' => $sekunderCoopId]);
+$invoices = $invoicesStmt->fetchAll();
 
-$ledgers = $db->query("
+$ledgersStmt = $db->prepare("
     SELECT
         sl.*,
         coop.coop_code,
@@ -226,13 +583,52 @@ $ledgers = $db->query("
         da.allocation_lot_code,
         da.committed_qty,
         inv.invoice_number,
-        inv.payment_status AS invoice_payment_status
+        inv.payment_status AS invoice_payment_status,
+        inv.ticket_id AS invoice_ticket_id,
+        c.id AS contract_id,
+        c.primer_id AS contract_primer_id,
+        dt.id AS linked_ticket_id,
+        dt.contract_id AS ticket_contract_id,
+        dt.primer_id AS ticket_primer_id
     FROM settlement_ledgers sl
     INNER JOIN cooperatives coop ON sl.cooperative_id = coop.id
     INNER JOIN invoices inv ON sl.invoice_id = inv.id
+    INNER JOIN contracts c ON c.id = inv.contract_id
+    INNER JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
+    INNER JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
     LEFT JOIN demand_allocations da ON sl.allocation_id = da.id
-    ORDER BY FIELD(sl.disbursement_status, 'PENDING_TRANSFER', 'PENDING_BANK_DATA', 'TRANSFERRED'), sl.created_at DESC
-")->fetchAll();
+    LEFT JOIN demand_tickets dt ON dt.id = COALESCE(da.ticket_id, inv.ticket_id)
+    WHERE c.sekunder_id = :sekunder_id
+      AND contract_sekunder.type = 'SEKUNDER'
+      AND contract_sekunder.verification_status = 'VERIFIED'
+      AND contract_primer.type = 'PRIMER'
+      AND contract_primer.verification_status = 'VERIFIED'
+      AND contract_primer.parent_sekunder_id = c.sekunder_id
+      AND (
+          inv.ticket_id IS NULL
+          OR (
+              dt.id IS NOT NULL
+              AND dt.id = inv.ticket_id
+              AND dt.contract_id = c.id
+              AND dt.primer_id = c.primer_id
+          )
+      )
+      AND (
+          sl.allocation_id IS NULL
+          OR (
+              da.id IS NOT NULL
+              AND dt.id IS NOT NULL
+              AND da.ticket_id = dt.id
+              AND da.primer_id = dt.primer_id
+              AND dt.contract_id = c.id
+              AND dt.primer_id = c.primer_id
+          )
+      )
+      AND (sl.recipient_type <> 'PRIMER_NET' OR sl.cooperative_id = c.primer_id)
+    ORDER BY FIELD(sl.disbursement_status, 'PENDING_TRANSFER', 'PENDING_BANK_DATA', 'TRANSFERRED', 'ALLOCATED'), sl.created_at DESC
+");
+$ledgersStmt->execute([':sekunder_id' => $sekunderCoopId]);
+$ledgers = $ledgersStmt->fetchAll();
 
 // Ringkasan KPI Keuangan Invoice & Split-Ledger
 $unpaidInvCount = 0;
@@ -846,6 +1242,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <option value="WAIT_BUYER">TUNGGU BAYAR BUYER</option>
         <option value="PENDING_BANK_DATA">PENDING_BANK_DATA</option>
         <option value="TRANSFERRED">TRANSFERRED</option>
+        <option value="ALLOCATED">ALOKASI INTERNAL SEKUNDER</option>
       </select>
       <span class="badge badge-neutral">Total: <?= count($ledgers) ?> Jurnal</span>
     </div>
@@ -875,9 +1272,12 @@ require_once dirname(__DIR__) . '/includes/header.php';
             <?php
               $isInvoicePaid = ($lg['invoice_payment_status'] === 'PAID_VERIFIED');
               $hasBankAccount = !empty($lg['bank_account_number']);
+              $isSekunderInternal = in_array($lg['recipient_type'], ['SEKUNDER_FEE', 'KOPERASI_RESERVE'], true);
 
               $filterState = 'TRANSFERRED';
-              if ($lg['disbursement_status'] !== 'TRANSFERRED') {
+              if ($isSekunderInternal && $lg['disbursement_status'] === 'ALLOCATED') {
+                  $filterState = 'ALLOCATED';
+              } elseif ($lg['disbursement_status'] !== 'TRANSFERRED') {
                   if (!$isInvoicePaid) {
                       $filterState = 'WAIT_BUYER';
                   } elseif (!$hasBankAccount) {
@@ -940,7 +1340,9 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <strong style="color: var(--kp-forest-800); font-size: 0.9rem;"><?= formatRupiah($lg['net_amount']) ?></strong>
               </td>
               <td class="col-nowrap">
-                <?php if ($lg['disbursement_status'] === 'TRANSFERRED'): ?>
+                <?php if ($isSekunderInternal && $lg['disbursement_status'] === 'ALLOCATED'): ?>
+                  <span class="badge badge-success">ALOKASI INTERNAL SEKUNDER</span>
+                <?php elseif ($lg['disbursement_status'] === 'TRANSFERRED'): ?>
                   <span class="badge badge-success">TRANSFERRED</span><br>
                   <small style="color: var(--kp-text-muted);">Ref: <?= e((string) ($lg['transfer_ref'] ?? '-')) ?></small>
                 <?php elseif (!$isInvoicePaid): ?>

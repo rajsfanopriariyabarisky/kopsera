@@ -7,6 +7,21 @@ $db = getDB();
 $currentUser = requireAuth([ROLE_SEKUNDER]);
 $pageTitle = 'Quality Control (QC) & Penerbitan BAST';
 
+$sekunderCoopId = (int) ($currentUser['cooperative_id'] ?? 0);
+$sekunderStmt = $db->prepare("
+    SELECT id
+    FROM cooperatives
+    WHERE id = :id
+      AND type = 'SEKUNDER'
+      AND verification_status = 'VERIFIED'
+    LIMIT 1
+");
+$sekunderStmt->execute([':id' => $sekunderCoopId]);
+if ($sekunderCoopId <= 0 || !$sekunderStmt->fetchColumn()) {
+    http_response_code(403);
+    exit('403 Forbidden - Identitas Koperasi Sekunder tidak valid.');
+}
+
 $flashSuccess = '';
 $flashError = '';
 
@@ -18,23 +33,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'record_qc_bast') {
             $allocId = (int) ($_POST['allocation_id'] ?? 0);
             $stage = trim($_POST['stage'] ?? 'BUYER_FINAL_BAST');
-            $acceptedNetQty = round((float) ($_POST['accepted_net_qty'] ?? 0), 2);
-            $rejectedQty = round((float) ($_POST['rejected_qty'] ?? 0), 2);
+            $acceptedNetQtyRaw = trim((string) ($_POST['accepted_net_qty'] ?? ''));
+            $rejectedQtyRaw = trim((string) ($_POST['rejected_qty'] ?? ''));
+            $acceptedNetQtyInput = (float) $acceptedNetQtyRaw;
+            $rejectedQtyInput = (float) $rejectedQtyRaw;
+            $acceptedNetQty = round($acceptedNetQtyInput, 2);
+            $rejectedQty = round($rejectedQtyInput, 2);
             $reason = trim($_POST['audit_reason'] ?? '');
 
             if (!in_array($stage, ['SEKUNDER_GATE_IN', 'BUYER_FINAL_BAST'], true)) {
                 throw new RuntimeException('Tahapan pemeriksaan QC / BAST tidak valid.');
             }
-            if ($acceptedNetQty < 0 || $rejectedQty < 0 || ($acceptedNetQty + $rejectedQty) <= 0) {
+            if (
+                !is_numeric($acceptedNetQtyRaw)
+                || !is_numeric($rejectedQtyRaw)
+                || preg_match('/^-/', $acceptedNetQtyRaw)
+                || preg_match('/^-/', $rejectedQtyRaw)
+                || ($acceptedNetQty + $rejectedQty) <= 0
+            ) {
                 throw new RuntimeException('Volume diterima bersih atau ditolak tidak valid.');
             }
             if ($reason === '') {
                 throw new RuntimeException('Catatan pengesahan QC / BAST wajib diisi untuk audit log.');
-            }
-
-            $photoPath = '-';
-            if (!empty($_FILES['qc_photo']['name'])) {
-                $photoPath = validateAndStoreUpload($_FILES['qc_photo'], 'qc_proofs', ['jpg', 'png', 'webp', 'pdf']);
             }
 
             $db->beginTransaction();
@@ -43,9 +63,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 SELECT
                     da.*,
                     dt.id AS ticket_id,
+                    dt.primer_id AS ticket_primer_id,
                     dt.ticket_code,
                     dt.delivery_mode,
                     dt.total_qty AS ticket_total_qty,
+                    c.primer_id AS contract_primer_id,
+                    c.sekunder_id AS contract_sekunder_id,
                     dt.primer_unit_price,
                     c.id AS contract_id,
                     c.contract_number,
@@ -58,34 +81,105 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     b.tier AS buyer_tier,
                     b.min_dp_pct,
                     b.top_days,
-                    coop.bank_account_number AS primer_bank_no
+                    contract_primer.bank_account_number AS primer_bank_no,
+                    contract_sekunder.type AS contract_sekunder_type,
+                    contract_sekunder.verification_status AS contract_sekunder_verification_status,
+                    contract_primer.type AS contract_primer_type,
+                    contract_primer.verification_status AS contract_primer_verification_status,
+                    contract_primer.parent_sekunder_id AS contract_primer_parent_sekunder_id
                 FROM demand_allocations da
                 INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
                 INNER JOIN contracts c ON dt.contract_id = c.id
                 INNER JOIN buyers b ON c.buyer_id = b.id
-                INNER JOIN cooperatives coop ON da.primer_id = coop.id
+                INNER JOIN cooperatives contract_sekunder ON c.sekunder_id = contract_sekunder.id
+                INNER JOIN cooperatives contract_primer ON c.primer_id = contract_primer.id
                 WHERE da.id = :id
+                  AND c.sekunder_id = :sekunder_id
                 FOR UPDATE
             ");
-            $stmt->execute([':id' => $allocId]);
+            $stmt->execute([
+                ':id' => $allocId,
+                ':sekunder_id' => $sekunderCoopId,
+            ]);
             $row = $stmt->fetch();
 
             if (!$row) {
                 throw new RuntimeException('Data alokasi pengiriman tidak ditemukan.');
             }
-            if (!in_array($row['status'], ['APPROVED_BY_SEKUNDER', 'DISPATCHED', 'DELIVERED'], true)) {
-                throw new RuntimeException('Status alokasi saat ini tidak berada pada antrean pemeriksaan QC.');
+            if (
+                (int) $row['contract_sekunder_id'] !== $sekunderCoopId
+                || ($row['contract_sekunder_type'] ?? '') !== 'SEKUNDER'
+                || ($row['contract_sekunder_verification_status'] ?? '') !== 'VERIFIED'
+            ) {
+                throw new RuntimeException('Kontrak bukan milik Koperasi Sekunder Anda yang terverifikasi.');
+            }
+            if (
+                (int) $row['primer_id'] <= 0
+                || (int) $row['primer_id'] !== (int) $row['ticket_primer_id']
+                || (int) $row['ticket_primer_id'] !== (int) $row['contract_primer_id']
+                || ($row['contract_primer_type'] ?? '') !== 'PRIMER'
+                || ($row['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($row['contract_primer_parent_sekunder_id'] ?? 0) !== $sekunderCoopId
+            ) {
+                throw new RuntimeException('Primer alokasi, tiket, dan kontrak tidak konsisten atau tidak valid.');
+            }
+            if (
+                $row['status'] !== 'DISPATCHED'
+                && !($stage === 'BUYER_FINAL_BAST' && $row['status'] === 'DELIVERED')
+            ) {
+                throw new RuntimeException('QC/BAST hanya dapat diproses setelah alokasi dikirim.');
             }
 
             // Cegah duplikasi BAST pada tahap yang sama
             $dupStmt = $db->prepare("
-                SELECT id FROM qc_bast_records
-                WHERE allocation_id = :aid AND stage = :stage
+                SELECT q.id
+                FROM qc_bast_records q
+                INNER JOIN demand_allocations da ON da.id = q.allocation_id
+                INNER JOIN demand_tickets dt ON dt.id = da.ticket_id
+                INNER JOIN contracts c ON c.id = dt.contract_id
+                WHERE q.allocation_id = :aid
+                  AND q.stage = :stage
+                  AND c.sekunder_id = :sekunder_id
                 LIMIT 1
             ");
-            $dupStmt->execute([':aid' => $allocId, ':stage' => $stage]);
+            $dupStmt->execute([
+                ':aid' => $allocId,
+                ':stage' => $stage,
+                ':sekunder_id' => $sekunderCoopId,
+            ]);
             if ($dupStmt->fetch()) {
                 throw new RuntimeException('Dokumen QC/BAST untuk tahap ' . $stage . ' pada lot ini sudah pernah diterbitkan.');
+            }
+
+            if ($stage === 'BUYER_FINAL_BAST') {
+                $gateInStmt = $db->prepare("
+                    SELECT q.id
+                    FROM qc_bast_records q
+                    INNER JOIN demand_allocations gate_da ON gate_da.id = q.allocation_id
+                    INNER JOIN demand_tickets gate_dt ON gate_dt.id = gate_da.ticket_id
+                    INNER JOIN contracts gate_c ON gate_c.id = gate_dt.contract_id
+                    INNER JOIN cooperatives gate_sekunder ON gate_sekunder.id = gate_c.sekunder_id
+                    INNER JOIN cooperatives gate_primer ON gate_primer.id = gate_c.primer_id
+                    WHERE q.allocation_id = :aid
+                      AND q.stage = 'SEKUNDER_GATE_IN'
+                      AND gate_c.sekunder_id = :sekunder_id
+                      AND gate_da.primer_id = gate_dt.primer_id
+                      AND gate_dt.primer_id = gate_c.primer_id
+                      AND gate_sekunder.type = 'SEKUNDER'
+                      AND gate_sekunder.verification_status = 'VERIFIED'
+                      AND gate_primer.type = 'PRIMER'
+                      AND gate_primer.verification_status = 'VERIFIED'
+                      AND gate_primer.parent_sekunder_id = gate_c.sekunder_id
+                    LIMIT 1
+                    FOR UPDATE
+                ");
+                $gateInStmt->execute([
+                    ':aid' => $allocId,
+                    ':sekunder_id' => $sekunderCoopId,
+                ]);
+                if (!$gateInStmt->fetchColumn()) {
+                    throw new RuntimeException('BUYER_FINAL_BAST hanya dapat diterbitkan setelah SEKUNDER_GATE_IN yang valid untuk alokasi ini.');
+                }
             }
 
             $sentQty = (float) $row['committed_qty'];
@@ -93,6 +187,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException(
                     'Total volume lolos QC + reject tidak boleh melebihi volume komitmen lot (' . number_format($sentQty, 2, ',', '.') . ').'
                 );
+            }
+
+            $photoPath = '-';
+            if (!empty($_FILES['qc_photo']['name'])) {
+                $photoPath = validateAndStoreUpload($_FILES['qc_photo'], 'qc_proofs', ['jpg', 'png', 'webp', 'pdf']);
             }
 
             $shrinkageQty = max(0.0, round($sentQty - $acceptedNetQty - $rejectedQty, 2));
@@ -123,29 +222,67 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':uid'    => (int) $currentUser['id'],
             ]);
 
-            // 2. Perbarui Status Alokasi
-            $db->prepare("UPDATE demand_allocations SET status = 'DELIVERED' WHERE id = :id")
-               ->execute([':id' => $allocId]);
+            // 2. Alokasi baru menjadi DELIVERED setelah BAST akhir Buyer
+            if ($stage === 'BUYER_FINAL_BAST' && $row['status'] !== 'DELIVERED') {
+                $updAlloc = $db->prepare("
+                    UPDATE demand_allocations da
+                    INNER JOIN demand_tickets dt ON dt.id = da.ticket_id
+                    INNER JOIN contracts c ON c.id = dt.contract_id
+                    SET da.status = 'DELIVERED'
+                    WHERE da.id = :id
+                      AND c.sekunder_id = :sekunder_id
+                      AND da.status = :previous_status
+                ");
+                $updAlloc->execute([
+                    ':id' => $allocId,
+                    ':sekunder_id' => $sekunderCoopId,
+                    ':previous_status' => $row['status'],
+                ]);
+                if ($updAlloc->rowCount() !== 1) {
+                    throw new RuntimeException('Status alokasi berubah atau gagal diperbarui; penerbitan BAST dibatalkan.');
+                }
+            }
 
             // 3. Jika tahap BUYER_FINAL_BAST, selesaikan status tiket & buat tagihan + split-ledger
             if ($stage === 'BUYER_FINAL_BAST') {
                 $unfinishedStmt = $db->prepare("
                     SELECT COUNT(*)
                     FROM demand_allocations da
+                    INNER JOIN demand_tickets dt ON dt.id = da.ticket_id
+                    INNER JOIN contracts c ON c.id = dt.contract_id
                     WHERE da.ticket_id = :tid
+                      AND c.sekunder_id = :sekunder_id
                       AND da.status NOT IN ('VETOED', 'REASSIGNED', 'DEFAULTED')
                       AND NOT EXISTS (
-                          SELECT 1 FROM qc_bast_records q
-                          WHERE q.allocation_id = da.id AND q.stage = 'BUYER_FINAL_BAST'
+                          SELECT 1
+                          FROM qc_bast_records q
+                          INNER JOIN demand_allocations qda ON qda.id = q.allocation_id
+                          INNER JOIN demand_tickets qdt ON qdt.id = qda.ticket_id
+                          INNER JOIN contracts qc ON qc.id = qdt.contract_id
+                          WHERE q.allocation_id = da.id
+                            AND q.stage = 'BUYER_FINAL_BAST'
+                            AND qc.sekunder_id = :qc_sekunder_id
+                            AND qda.primer_id = qdt.primer_id
+                            AND qdt.primer_id = qc.primer_id
                       )
                 ");
-                $unfinishedStmt->execute([':tid' => (int) $row['ticket_id']]);
+                $unfinishedStmt->execute([
+                    ':tid' => (int) $row['ticket_id'],
+                    ':sekunder_id' => $sekunderCoopId,
+                    ':qc_sekunder_id' => $sekunderCoopId,
+                ]);
                 if ((int) $unfinishedStmt->fetchColumn() === 0) {
                     $db->prepare("
-                        UPDATE demand_tickets
-                        SET status = 'QC_COMPLETED'
-                        WHERE id = :tid AND remaining_qty <= 0
-                    ")->execute([':tid' => (int) $row['ticket_id']]);
+                        UPDATE demand_tickets dt
+                        INNER JOIN contracts c ON c.id = dt.contract_id
+                        SET dt.status = 'QC_COMPLETED'
+                        WHERE dt.id = :tid
+                          AND dt.remaining_qty <= 0
+                          AND c.sekunder_id = :sekunder_id
+                    ")->execute([
+                        ':tid' => (int) $row['ticket_id'],
+                        ':sekunder_id' => $sekunderCoopId,
+                    ]);
                 }
 
                 // ============================================================
@@ -170,13 +307,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     // Cek apakah kontrak memiliki invoice DOWN_PAYMENT yang sudah terbit
                     $dpInvStmt = $db->prepare("
-                        SELECT id, payment_status
-                        FROM invoices
-                        WHERE contract_id = :cid AND invoice_type = 'DOWN_PAYMENT'
-                        ORDER BY id ASC
+                        SELECT i.id, i.payment_status
+                        FROM invoices i
+                        INNER JOIN contracts c ON c.id = i.contract_id
+                        WHERE i.contract_id = :cid
+                          AND i.invoice_type = 'DOWN_PAYMENT'
+                          AND c.sekunder_id = :sekunder_id
+                        ORDER BY i.id ASC
                         LIMIT 1
                     ");
-                    $dpInvStmt->execute([':cid' => (int) $row['contract_id']]);
+                    $dpInvStmt->execute([
+                        ':cid' => (int) $row['contract_id'],
+                        ':sekunder_id' => $sekunderCoopId,
+                    ]);
                     $dpInvoice = $dpInvStmt->fetch();
 
                     $minDpPct = (float) $row['min_dp_pct'];
@@ -226,12 +369,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             if ($row['buyer_tier'] === 'TIER_2_TOP') {
                                 $db->prepare("
-                                    UPDATE buyers
+                                    UPDATE buyers AS buyer
                                     SET current_exposure = current_exposure + :amt
-                                    WHERE id = :bid
+                                    WHERE buyer.id = :bid
+                                      AND EXISTS (
+                                          SELECT 1
+                                          FROM contracts c
+                                          WHERE c.id = :cid
+                                            AND c.buyer_id = buyer.id
+                                            AND c.sekunder_id = :sekunder_id
+                                      )
                                 ")->execute([
                                     ':amt' => $finalBill,
                                     ':bid' => (int) $row['buyer_id'],
+                                    ':cid' => (int) $row['contract_id'],
+                                    ':sekunder_id' => $sekunderCoopId,
                                 ]);
                             }
                         }
@@ -239,7 +391,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $hasPrimerBank = !empty($row['primer_bank_no']);
                     $primerDisburseStatus = $hasPrimerBank ? 'PENDING_TRANSFER' : 'PENDING_BANK_DATA';
-                    $sekunderDisburseStatus = $isFullUpfrontPaid ? 'TRANSFERRED' : 'PENDING_TRANSFER';
+                    $sekunderDisburseStatus = $isFullUpfrontPaid ? 'ALLOCATED' : 'PENDING_TRANSFER';
 
                     $insLedger = $db->prepare("
                         INSERT INTO settlement_ledgers (
@@ -269,7 +421,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':inv_id'  => $linkedInvoiceId,
                             ':aid'     => $allocId,
                             ':rtype'   => 'SEKUNDER_FEE',
-                            ':coop_id' => SEKUNDER_COOP_ID,
+                            ':coop_id' => (int) $row['contract_sekunder_id'],
                             ':net'     => $sekunderFeeVal,
                             ':status'  => $sekunderDisburseStatus,
                         ]);
@@ -282,7 +434,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':inv_id'  => $linkedInvoiceId,
                             ':aid'     => $allocId,
                             ':rtype'   => 'KOPERASI_RESERVE',
-                            ':coop_id' => SEKUNDER_COOP_ID,
+                            ':coop_id' => (int) $row['contract_sekunder_id'],
                             ':net'     => $reserveFundVal,
                             ':status'  => $sekunderDisburseStatus,
                         ]);
@@ -320,7 +472,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // Antrean Alokasi yang Belum Selesai BUYER_FINAL_BAST
-$qcQueue = $db->query("
+$qcQueueStmt = $db->prepare("
     SELECT
         da.*,
         dt.ticket_code,
@@ -334,25 +486,55 @@ $qcQueue = $db->query("
         p.name AS product_name,
         p.unit,
         (
-            SELECT COUNT(*) FROM qc_bast_records q
-            WHERE q.allocation_id = da.id AND q.stage = 'SEKUNDER_GATE_IN'
+            SELECT COUNT(*)
+            FROM qc_bast_records q
+            INNER JOIN demand_allocations qda ON qda.id = q.allocation_id
+            INNER JOIN demand_tickets qdt ON qdt.id = qda.ticket_id
+            INNER JOIN contracts qc ON qc.id = qdt.contract_id
+            WHERE q.allocation_id = da.id
+              AND q.stage = 'SEKUNDER_GATE_IN'
+              AND qc.sekunder_id = :gate_sekunder_id
         ) AS has_gate_in
     FROM demand_allocations da
     INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
     INNER JOIN contracts c ON dt.contract_id = c.id
     INNER JOIN buyers b ON c.buyer_id = b.id
+    INNER JOIN cooperatives contract_sekunder ON c.sekunder_id = contract_sekunder.id
+    INNER JOIN cooperatives contract_primer ON c.primer_id = contract_primer.id
     INNER JOIN cooperatives coop ON da.primer_id = coop.id
     INNER JOIN products_catalog p ON c.product_id = p.id
-    WHERE da.status IN ('APPROVED_BY_SEKUNDER', 'DISPATCHED', 'DELIVERED')
+    WHERE da.status IN ('DISPATCHED', 'DELIVERED')
+      AND c.sekunder_id = :sekunder_id
+      AND da.primer_id = dt.primer_id
+      AND dt.primer_id = c.primer_id
+      AND contract_sekunder.type = 'SEKUNDER'
+      AND contract_sekunder.verification_status = 'VERIFIED'
+      AND contract_primer.type = 'PRIMER'
+      AND contract_primer.verification_status = 'VERIFIED'
+      AND contract_primer.parent_sekunder_id = c.sekunder_id
       AND NOT EXISTS (
-          SELECT 1 FROM qc_bast_records q
-          WHERE q.allocation_id = da.id AND q.stage = 'BUYER_FINAL_BAST'
+          SELECT 1
+          FROM qc_bast_records q
+          INNER JOIN demand_allocations qda ON qda.id = q.allocation_id
+          INNER JOIN demand_tickets qdt ON qdt.id = qda.ticket_id
+          INNER JOIN contracts qc ON qc.id = qdt.contract_id
+          WHERE q.allocation_id = da.id
+            AND q.stage = 'BUYER_FINAL_BAST'
+            AND qc.sekunder_id = :final_sekunder_id
+            AND qda.primer_id = qdt.primer_id
+            AND qdt.primer_id = qc.primer_id
       )
     ORDER BY dt.delivery_date ASC, da.id ASC
-")->fetchAll();
+");
+$qcQueueStmt->execute([
+    ':sekunder_id' => $sekunderCoopId,
+    ':gate_sekunder_id' => $sekunderCoopId,
+    ':final_sekunder_id' => $sekunderCoopId,
+]);
+$qcQueue = $qcQueueStmt->fetchAll();
 
 // Riwayat QC & BAST yang Sudah Terbit
-$issuedBasts = $db->query("
+$issuedBastsStmt = $db->prepare("
     SELECT
         q.*,
         da.allocation_lot_code,
@@ -369,19 +551,31 @@ $issuedBasts = $db->query("
     INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
     INNER JOIN contracts c ON dt.contract_id = c.id
     INNER JOIN buyers b ON c.buyer_id = b.id
+    INNER JOIN cooperatives contract_sekunder ON c.sekunder_id = contract_sekunder.id
+    INNER JOIN cooperatives contract_primer ON c.primer_id = contract_primer.id
     INNER JOIN cooperatives coop ON da.primer_id = coop.id
     INNER JOIN products_catalog p ON c.product_id = p.id
     INNER JOIN users u ON q.verified_by = u.id
+    WHERE c.sekunder_id = :sekunder_id
+      AND da.primer_id = dt.primer_id
+      AND dt.primer_id = c.primer_id
+      AND contract_sekunder.type = 'SEKUNDER'
+      AND contract_sekunder.verification_status = 'VERIFIED'
+      AND contract_primer.type = 'PRIMER'
+      AND contract_primer.verification_status = 'VERIFIED'
+      AND contract_primer.parent_sekunder_id = c.sekunder_id
     ORDER BY q.verified_at DESC, q.id DESC
     LIMIT 20
-")->fetchAll();
+");
+$issuedBastsStmt->execute([':sekunder_id' => $sekunderCoopId]);
+$issuedBasts = $issuedBastsStmt->fetchAll();
 
 // Statistik Ringkas KPI QC & BAST
 $totalQueueCount = count($qcQueue);
 $gateInPendingCount = 0;
 $finalBastPendingCount = 0;
 foreach ($qcQueue as $qItem) {
-    if ($qItem['delivery_mode'] === 'SEKUNDER_WAREHOUSE' && (int) $qItem['has_gate_in'] === 0) {
+    if ((int) $qItem['has_gate_in'] === 0) {
         $gateInPendingCount++;
     } else {
         $finalBastPendingCount++;
@@ -883,7 +1077,7 @@ require_once dirname(__DIR__) . '/includes/header.php';
         <?php else: ?>
           <?php foreach ($qcQueue as $q): ?>
             <?php
-              $defaultStage = ($q['delivery_mode'] === 'SEKUNDER_WAREHOUSE' && (int) $q['has_gate_in'] === 0)
+              $defaultStage = ((int) $q['has_gate_in'] === 0)
                   ? 'SEKUNDER_GATE_IN'
                   : 'BUYER_FINAL_BAST';
               $queueSearch = strtolower(

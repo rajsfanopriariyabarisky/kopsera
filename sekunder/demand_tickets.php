@@ -7,6 +7,7 @@ $db = getDB();
 $currentUser = requireAuth([ROLE_SEKUNDER]);
 $pageTitle = 'Tiket Permintaan & Moderasi Alokasi';
 
+$authenticatedSekunderCoopId = (int) ($currentUser['cooperative_id'] ?? 0);
 $sekunderCoopId = (int) ($currentUser['cooperative_id'] ?? (defined('SEKUNDER_COOP_ID') ? SEKUNDER_COOP_ID : 1));
 $penaltyPoints = defined('H2_DEFAULT_PENALTY_POINTS') ? (float) H2_DEFAULT_PENALTY_POINTS : 10.0;
 
@@ -26,18 +27,70 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Alasan persetujuan alokasi wajib diisi.');
             }
 
-            $stmt = $db->prepare("SELECT * FROM demand_allocations WHERE id = :id LIMIT 1");
-            $stmt->execute([':id' => $allocId]);
-            $alloc = $stmt->fetch();
-
-            if (!$alloc || !in_array($alloc['status'], ['LOCKED_BY_PRIMER', 'STANDBY_QUEUE'], true)) {
-                throw new RuntimeException('Alokasi tidak ditemukan atau sudah diproses sebelumnya.');
-            }
-
             $db->beginTransaction();
 
-            $upd = $db->prepare("UPDATE demand_allocations SET status = 'APPROVED_BY_SEKUNDER' WHERE id = :id");
-            $upd->execute([':id' => $allocId]);
+            if ($authenticatedSekunderCoopId <= 0) {
+                throw new RuntimeException('Akun Sekunder tidak memiliki identitas koperasi yang valid.');
+            }
+
+            $stmt = $db->prepare("
+                SELECT
+                    da.*,
+                    dt.primer_id AS ticket_primer_id,
+                    c.primer_id AS contract_primer_id,
+                    c.sekunder_id AS contract_sekunder_id,
+                    contract_sekunder.type AS contract_sekunder_type,
+                    contract_sekunder.verification_status AS contract_sekunder_verification_status,
+                    contract_primer.type AS contract_primer_type,
+                    contract_primer.verification_status AS contract_primer_verification_status,
+                    contract_primer.parent_sekunder_id AS contract_primer_parent_sekunder_id
+                FROM demand_allocations da
+                INNER JOIN demand_tickets dt ON dt.id = da.ticket_id
+                INNER JOIN contracts c ON c.id = dt.contract_id
+                INNER JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
+                LEFT JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
+                WHERE da.id = :id
+                  AND c.sekunder_id = :sekunder_id
+                LIMIT 1
+                FOR UPDATE
+            ");
+            $stmt->execute([
+                ':id' => $allocId,
+                ':sekunder_id' => $authenticatedSekunderCoopId,
+            ]);
+            $alloc = $stmt->fetch();
+
+            if (!$alloc || (int) $alloc['contract_sekunder_id'] !== $authenticatedSekunderCoopId) {
+                throw new RuntimeException('Alokasi tidak ditemukan atau bukan milik Sekunder Anda.');
+            }
+            if (!in_array($alloc['status'], ['LOCKED_BY_PRIMER', 'STANDBY_QUEUE'], true)) {
+                throw new RuntimeException('Alokasi tidak ditemukan atau sudah diproses sebelumnya.');
+            }
+            if (
+                (int) $alloc['primer_id'] <= 0
+                || (int) $alloc['primer_id'] !== (int) $alloc['ticket_primer_id']
+                || (int) $alloc['ticket_primer_id'] !== (int) $alloc['contract_primer_id']
+                || ($alloc['contract_sekunder_type'] ?? '') !== 'SEKUNDER'
+                || ($alloc['contract_sekunder_verification_status'] ?? '') !== 'VERIFIED'
+                || ($alloc['contract_primer_type'] ?? '') !== 'PRIMER'
+                || ($alloc['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($alloc['contract_primer_parent_sekunder_id'] ?? 0) !== (int) $alloc['contract_sekunder_id']
+            ) {
+                throw new RuntimeException('Primer alokasi tidak valid atau tidak sesuai dengan Sekunder canonical pada kontrak.');
+            }
+
+            $upd = $db->prepare("
+                UPDATE demand_allocations
+                SET status = 'APPROVED_BY_SEKUNDER'
+                WHERE id = :id AND status = :previous_status
+            ");
+            $upd->execute([
+                ':id' => $allocId,
+                ':previous_status' => $alloc['status'],
+            ]);
+            if ($upd->rowCount() !== 1) {
+                throw new RuntimeException('Status alokasi berubah; persetujuan dibatalkan.');
+            }
 
             writeAuditLog(
                 $db,
@@ -50,34 +103,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $reason
             );
 
-            $contractStmt = $db->prepare("
-                SELECT c.id
-                FROM demand_tickets dt
-                INNER JOIN contracts c ON dt.contract_id = c.id
-                WHERE dt.id = :tid
-                LIMIT 1
-            ");
-            $contractStmt->execute([':tid' => $ticketId]);
-            $contractRow = $contractStmt->fetch();
-            if ($contractRow) {
-                $db->prepare("
-                    INSERT INTO contract_primers (contract_id, primer_id, allocated_qty, status)
-                    VALUES (:cid, :pid, :qty, 'APPROVED')
-                    ON DUPLICATE KEY UPDATE
-                        allocated_qty = allocated_qty + VALUES(allocated_qty),
-                        status = 'APPROVED'
-                ")->execute([
-                    ':cid' => (int) $contractRow['id'],
-                    ':pid' => $primerId,
-                    ':qty' => $assignQty,
-                ]);
-            }
-
             $db->commit();
             $flashSuccess = 'Klaim kuota ' . $alloc['allocation_lot_code'] . ' disetujui dan siap masuk tahap H-2 Check-In.';
         } elseif ($action === 'manual_assign_quota') {
             $ticketId = (int) ($_POST['ticket_id'] ?? 0);
-            $primerId = (int) ($_POST['primer_id'] ?? 0);
             $batchId = (int) ($_POST['batch_id'] ?? 0);
             $assignQty = round((float) ($_POST['assign_qty'] ?? 0), 2);
             $reason = trim($_POST['audit_reason'] ?? '');
@@ -94,25 +123,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $db->beginTransaction();
 
-            $tStmt = $db->prepare("SELECT * FROM demand_tickets WHERE id = :id FOR UPDATE");
-            $tStmt->execute([':id' => $ticketId]);
+            if ($authenticatedSekunderCoopId <= 0) {
+                throw new RuntimeException('Akun Sekunder tidak memiliki identitas koperasi yang valid.');
+            }
+
+            $tStmt = $db->prepare("
+                SELECT
+                    dt.*,
+                    c.primer_id AS contract_primer_id,
+                    c.sekunder_id AS contract_sekunder_id,
+                    contract_sekunder.type AS contract_sekunder_type,
+                    contract_sekunder.verification_status AS contract_sekunder_verification_status,
+                    contract_primer.type AS contract_primer_type,
+                    contract_primer.verification_status AS contract_primer_verification_status,
+                    contract_primer.parent_sekunder_id AS contract_primer_parent_sekunder_id,
+                    contract_primer.name AS contract_primer_name
+                FROM demand_tickets dt
+                INNER JOIN contracts c ON c.id = dt.contract_id
+                INNER JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
+                LEFT JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
+                WHERE dt.id = :id
+                  AND c.sekunder_id = :sekunder_id
+                FOR UPDATE
+            ");
+            $tStmt->execute([
+                ':id' => $ticketId,
+                ':sekunder_id' => $authenticatedSekunderCoopId,
+            ]);
             $ticket = $tStmt->fetch();
 
             if (!$ticket) {
-                throw new RuntimeException('Tiket permintaan tidak ditemukan.');
+                throw new RuntimeException('Tiket permintaan tidak ditemukan atau bukan milik Sekunder Anda.');
+            }
+            if ((int) $ticket['contract_sekunder_id'] !== $authenticatedSekunderCoopId) {
+                throw new RuntimeException('Sekunder kontrak tidak sesuai dengan akun Anda.');
+            }
+            if (
+                ($ticket['contract_sekunder_type'] ?? '') !== 'SEKUNDER'
+                || ($ticket['contract_sekunder_verification_status'] ?? '') !== 'VERIFIED'
+            ) {
+                throw new RuntimeException('Koperasi Sekunder pada kontrak tidak valid atau belum terverifikasi.');
+            }
+            $primerId = (int) $ticket['primer_id'];
+            if (
+                $primerId <= 0
+                || $primerId !== (int) $ticket['contract_primer_id']
+                || ($ticket['contract_primer_type'] ?? '') !== 'PRIMER'
+                || ($ticket['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($ticket['contract_primer_parent_sekunder_id'] ?? 0) !== (int) $ticket['contract_sekunder_id']
+            ) {
+                throw new RuntimeException('Primer tiket tidak valid atau tidak sesuai dengan Sekunder canonical pada kontrak.');
             }
             if (in_array($ticket['status'], ['QC_COMPLETED', 'SETTLED', 'CANCELLED'], true)) {
                 throw new RuntimeException('Tiket sudah selesai atau dibatalkan.');
             }
             if ($assignQty > (float) $ticket['remaining_qty']) {
                 throw new RuntimeException('Jumlah alokasi melebihi sisa kuota tiket (' . $ticket['remaining_qty'] . ').');
-            }
-
-            $pStmt = $db->prepare("SELECT id, name FROM cooperatives WHERE id = :pid AND type = 'PRIMER' AND verification_status = 'VERIFIED' LIMIT 1");
-            $pStmt->execute([':pid' => $primerId]);
-            $primer = $pStmt->fetch();
-            if (!$primer) {
-                throw new RuntimeException('Koperasi Primer tujuan tidak valid atau belum terverifikasi.');
             }
 
             $batchStmt = $db->prepare("
@@ -122,6 +188,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 INNER JOIN contracts c ON dt.contract_id = c.id
                 WHERE pib.id = :bid
                   AND pib.primer_id = :pid
+                  AND dt.primer_id = c.primer_id
+                  AND pib.primer_id = c.primer_id
                   AND pib.product_id = c.product_id
                   AND pib.status = 'AVAILABLE'
                   AND pib.available_qty >= :qty
@@ -139,16 +207,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Batch tidak tersedia, tidak sesuai produk/Grade, atau stok tidak mencukupi.');
             }
 
-            $db->prepare("
+            $updBatch = $db->prepare("
                 UPDATE primer_inventory_batches
                 SET available_qty = available_qty - :q1,
                     reserved_qty = reserved_qty + :q2
                 WHERE id = :bid
-            ")->execute([
+                  AND primer_id = :pid
+                  AND status = 'AVAILABLE'
+                  AND available_qty >= :required_qty
+            ");
+            $updBatch->execute([
                 ':q1' => $assignQty,
                 ':q2' => $assignQty,
                 ':bid' => $batchId,
+                ':pid' => $primerId,
+                ':required_qty' => $assignQty,
             ]);
+            if ($updBatch->rowCount() !== 1) {
+                throw new RuntimeException('Stok batch berubah atau tidak lagi mencukupi; alokasi dibatalkan.');
+            }
 
             $lotCode = 'LOT-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
             $insAlloc = $db->prepare("
@@ -191,15 +268,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ['ticket_remaining_qty' => $ticket['remaining_qty']],
                 [
                     'allocation_lot_code'  => $lotCode,
-                    'primer_name'          => $primer['name'],
+                    'primer_name'          => $ticket['contract_primer_name'],
                     'committed_qty'        => $assignQty,
                     'ticket_remaining_qty' => $newRemaining,
                 ],
                 $reason
             );
-
             $db->commit();
-            $flashSuccess = 'Kuota sebesar ' . number_format($assignQty, 2, ',', '.') . ' berhasil dialokasikan ke ' . $primer['name'] . '.';
+            $flashSuccess = 'Kuota sebesar ' . number_format($assignQty, 2, ',', '.') . ' berhasil dialokasikan ke ' . $ticket['contract_primer_name'] . '.';
         } elseif ($action === 'revoke_allocation') {
             $allocId = (int) ($_POST['allocation_id'] ?? 0);
             $applyPenalty = isset($_POST['apply_penalty']) && $_POST['apply_penalty'] === '1';
@@ -211,17 +287,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $db->beginTransaction();
 
-            $aStmt = $db->prepare("SELECT * FROM demand_allocations WHERE id = :id FOR UPDATE");
-            $aStmt->execute([':id' => $allocId]);
+            if ($authenticatedSekunderCoopId <= 0) {
+                throw new RuntimeException('Akun Sekunder tidak memiliki identitas koperasi yang valid.');
+            }
+
+            $aStmt = $db->prepare("
+                SELECT
+                    da.*,
+                    dt.primer_id AS ticket_primer_id,
+                    dt.remaining_qty AS ticket_remaining_qty,
+                    dt.total_qty AS ticket_total_qty,
+                    c.primer_id AS contract_primer_id,
+                    c.sekunder_id AS contract_sekunder_id,
+                    contract_sekunder.type AS contract_sekunder_type,
+                    contract_sekunder.verification_status AS contract_sekunder_verification_status,
+                    contract_primer.type AS contract_primer_type,
+                    contract_primer.verification_status AS contract_primer_verification_status,
+                    contract_primer.parent_sekunder_id AS contract_primer_parent_sekunder_id
+                FROM demand_allocations da
+                INNER JOIN demand_tickets dt ON dt.id = da.ticket_id
+                INNER JOIN contracts c ON c.id = dt.contract_id
+                INNER JOIN cooperatives contract_sekunder ON contract_sekunder.id = c.sekunder_id
+                LEFT JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
+                WHERE da.id = :id
+                  AND c.sekunder_id = :sekunder_id
+                FOR UPDATE
+            ");
+            $aStmt->execute([
+                ':id' => $allocId,
+                ':sekunder_id' => $authenticatedSekunderCoopId,
+            ]);
             $alloc = $aStmt->fetch();
 
             if (!$alloc || in_array($alloc['status'], ['DELIVERED', 'VETOED', 'REASSIGNED', 'DEFAULTED'], true)) {
-                throw new RuntimeException('Alokasi tidak dapat ditarik karena sudah terkirim atau sudah dibatalkan.');
+                throw new RuntimeException('Alokasi tidak ditemukan, bukan milik Sekunder Anda, sudah terkirim, atau sudah dibatalkan.');
             }
-
-            $tStmt = $db->prepare("SELECT * FROM demand_tickets WHERE id = :tid FOR UPDATE");
-            $tStmt->execute([':tid' => (int) $alloc['ticket_id']]);
-            $ticket = $tStmt->fetch();
+            if (
+                (int) $alloc['contract_sekunder_id'] !== $authenticatedSekunderCoopId
+                || ($alloc['contract_sekunder_type'] ?? '') !== 'SEKUNDER'
+                || ($alloc['contract_sekunder_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) $alloc['primer_id'] <= 0
+                || (int) $alloc['primer_id'] !== (int) $alloc['ticket_primer_id']
+                || (int) $alloc['ticket_primer_id'] !== (int) $alloc['contract_primer_id']
+                || ($alloc['contract_primer_type'] ?? '') !== 'PRIMER'
+                || ($alloc['contract_primer_verification_status'] ?? '') !== 'VERIFIED'
+                || (int) ($alloc['contract_primer_parent_sekunder_id'] ?? 0) !== (int) $alloc['contract_sekunder_id']
+            ) {
+                throw new RuntimeException('Alokasi tidak sesuai dengan relasi Primer canonical pada tiket dan kontrak.');
+            }
 
             $newAllocStatus = $applyPenalty ? 'DEFAULTED' : 'VETOED';
             $h2Status = $applyPenalty ? 'DEFAULTED' : $alloc['h2_checkin_status'];
@@ -230,32 +343,73 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 UPDATE demand_allocations
                 SET status = :st,
                     h2_checkin_status = :h2st
-                WHERE id = :id
+                WHERE id = :id AND status = :previous_status
             ");
             $updAlloc->execute([
                 ':st'   => $newAllocStatus,
                 ':h2st' => $h2Status,
                 ':id'   => $allocId,
+                ':previous_status' => $alloc['status'],
             ]);
+            if ($updAlloc->rowCount() !== 1) {
+                throw new RuntimeException('Status alokasi berubah; pembatalan dibatalkan.');
+            }
 
             // Jika terkait batch stok, kembalikan reserved_qty ke available_qty
             if (!empty($alloc['batch_id']) && $alloc['status'] !== 'DISPATCHED') {
                 $qty = (float) $alloc['committed_qty'];
-                $db->prepare("
+                if ($qty <= 0) {
+                    throw new RuntimeException('Kuantitas alokasi tidak valid untuk pengembalian stok.');
+                }
+
+                $batchStmt = $db->prepare("
+                    SELECT id, primer_id, available_qty, reserved_qty
+                    FROM primer_inventory_batches
+                    WHERE id = :bid
+                    FOR UPDATE
+                ");
+                $batchStmt->execute([':bid' => (int) $alloc['batch_id']]);
+                $batch = $batchStmt->fetch();
+                if (
+                    !$batch
+                    || (int) $batch['primer_id'] !== (int) $alloc['primer_id']
+                    || (float) $batch['reserved_qty'] < $qty
+                ) {
+                    throw new RuntimeException('Batch bukan milik Primer allocation atau reserved_qty tidak mencukupi.');
+                }
+
+                $availableAfterReturn = (float) $batch['available_qty'] + $qty;
+                $updBatch = $db->prepare("
                     UPDATE primer_inventory_batches
                     SET available_qty = available_qty + :q1,
-                        reserved_qty = GREATEST(0, reserved_qty - :q2),
-                        status = 'AVAILABLE'
+                        reserved_qty = reserved_qty - :q2,
+                        status = CASE
+                            WHEN status = 'EXPIRED'
+                                OR (expiry_date IS NOT NULL AND expiry_date < CURDATE())
+                                THEN 'EXPIRED'
+                            WHEN :available_after_qty > 0
+                                THEN 'AVAILABLE'
+                            ELSE status
+                        END
                     WHERE id = :bid
-                ")->execute([
+                      AND primer_id = :pid
+                      AND reserved_qty >= :required_qty
+                ");
+                $updBatch->execute([
                     ':q1'  => $qty,
                     ':q2'  => $qty,
                     ':bid' => (int) $alloc['batch_id'],
+                    ':pid' => (int) $alloc['primer_id'],
+                    ':required_qty' => $qty,
+                    ':available_after_qty' => $availableAfterReturn,
                 ]);
+                if ($updBatch->rowCount() !== 1) {
+                    throw new RuntimeException('Reservasi batch berubah; pengembalian stok dibatalkan.');
+                }
             }
 
-            $restoredRemaining = round((float) $ticket['remaining_qty'] + (float) $alloc['committed_qty'], 2);
-            $restoredTicketStatus = ($restoredRemaining >= (float) $ticket['total_qty']) ? 'OPEN' : 'PARTIALLY_ALLOCATED';
+            $restoredRemaining = round((float) $alloc['ticket_remaining_qty'] + (float) $alloc['committed_qty'], 2);
+            $restoredTicketStatus = ($restoredRemaining >= (float) $alloc['ticket_total_qty']) ? 'OPEN' : 'PARTIALLY_ALLOCATED';
 
             $updTicket = $db->prepare("
                 UPDATE demand_tickets
@@ -266,7 +420,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $updTicket->execute([
                 ':rem' => $restoredRemaining,
                 ':st'  => $restoredTicketStatus,
-                ':id'  => (int) $ticket['id'],
+                ':id'  => (int) $alloc['ticket_id'],
             ]);
 
             if ($applyPenalty) {
@@ -325,13 +479,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$verifiedPrimers = $db->query("
-    SELECT id, coop_code, name, district, reliability_score
-    FROM cooperatives
-    WHERE type = 'PRIMER' AND verification_status = 'VERIFIED'
-    ORDER BY reliability_score DESC, name ASC
-")->fetchAll();
-
 $availableBatches = $db->query("
     SELECT pib.id, pib.primer_id, pib.product_id, pib.batch_code,
            pib.grade_label, pib.available_qty,
@@ -350,20 +497,25 @@ $sqlTickets = "
         dt.*,
         c.contract_number,
         c.contract_type,
+        c.primer_id AS contract_primer_id,
+        c.product_id AS contract_product_id,
         c.selected_grade,
         c.status AS contract_status,
+        contract_primer.name AS contract_primer_name,
         b.company_name AS buyer_name,
         b.masked_code AS buyer_masked_code,
         p.name AS product_name,
         p.unit
     FROM demand_tickets dt
     INNER JOIN contracts c ON dt.contract_id = c.id
+    INNER JOIN cooperatives contract_primer ON contract_primer.id = c.primer_id
     INNER JOIN buyers b ON c.buyer_id = b.id
     INNER JOIN products_catalog p ON c.product_id = p.id
 ";
-$params = [];
+$params = [':sekunder_id' => $authenticatedSekunderCoopId];
+$sqlTickets .= " WHERE c.sekunder_id = :sekunder_id ";
 if ($filterContractId > 0) {
-    $sqlTickets .= " WHERE dt.contract_id = :cid ";
+    $sqlTickets .= " AND dt.contract_id = :cid ";
     $params[':cid'] = $filterContractId;
 }
 $sqlTickets .= " ORDER BY FIELD(dt.status, 'OPEN', 'PARTIALLY_ALLOCATED', 'FULLY_ALLOCATED', 'APPROVED_BY_SEKUNDER', 'IN_DELIVERY', 'QC_COMPLETED', 'SETTLED', 'CANCELLED'), dt.delivery_date ASC";
@@ -1049,6 +1201,10 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 onclick='openManualAssignModal(<?= json_encode([
                     "ticket_id"   => $tid,
                     "ticket_code" => $tk["ticket_code"],
+                    "primer_id"   => (int) $tk["contract_primer_id"],
+                    "primer_name" => $tk["contract_primer_name"],
+                    "product_id"  => (int) $tk["contract_product_id"],
+                    "grade"       => $tk["selected_grade"],
                     "rem_qty"     => $remQty,
                     "unit"        => $tk["unit"],
                 ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
@@ -1233,25 +1389,25 @@ require_once dirname(__DIR__) . '/includes/header.php';
       <input type="hidden" name="ticket_id" id="man_ticket_id">
 
       <div class="form-group">
-        <label class="form-label">Pilih Koperasi Primer Tujuan</label>
-        <select name="primer_id" class="form-control" required>
-          <?php foreach ($verifiedPrimers as $vp): ?>
-            <option value="<?= (int) $vp['id'] ?>">
-              <?= e($vp['coop_code'] . ' — ' . $vp['name'] . ' (Kec. ' . $vp['district'] . ', Skor: ' . number_format((float) $vp['reliability_score'], 0) . ')') ?>
-            </option>
-          <?php endforeach; ?>
-        </select>
+        <label class="form-label">Primer canonical kontrak</label>
+        <div id="man_primer_name" class="form-control"></div>
       </div>
 
       <div class="form-group">
         <label class="form-label">Batch Stok Primer yang Dipakai</label>
-        <select name="batch_id" class="form-control" required>
+        <select name="batch_id" id="man_batch_id" class="form-control" required>
+          <option value="">Pilih batch stok</option>
           <?php foreach ($availableBatches as $batch): ?>
-            <option value="<?= (int) $batch['id'] ?>" data-primer-id="<?= (int) $batch['primer_id'] ?>" data-product-id="<?= (int) $batch['product_id'] ?>">
+            <option
+              value="<?= (int) $batch['id'] ?>"
+              data-primer-id="<?= (int) $batch['primer_id'] ?>"
+              data-product-id="<?= (int) $batch['product_id'] ?>"
+              data-grade="<?= e($batch['grade_label']) ?>">
               <?= e($batch['primer_name'] . ' — ' . $batch['batch_code'] . ' — ' . $batch['product_name'] . ' Grade ' . $batch['grade_label'] . ' (tersedia ' . number_format((float) $batch['available_qty'], 2, ',', '.') . ' ' . $batch['unit'] . ')') ?>
             </option>
           <?php endforeach; ?>
         </select>
+        <small id="man_batch_info" class="form-hint"></small>
       </div>
 
       <div class="form-group">
@@ -1330,10 +1486,28 @@ require_once dirname(__DIR__) . '/includes/header.php';
   function openManualAssignModal(data) {
     document.getElementById('manualAssignTitle').textContent = 'Alokasi Manual: ' + data.ticket_code;
     document.getElementById('man_ticket_id').value = data.ticket_id;
+    document.getElementById('man_primer_name').textContent = data.primer_name;
     document.getElementById('man_qty_label').textContent = 'Jumlah Kuota (' + data.unit + ', Maks: ' + data.rem_qty + ')';
     const qtyInput = document.getElementById('man_assign_qty');
     qtyInput.max = data.rem_qty;
     qtyInput.value = data.rem_qty;
+
+    const batchSelect = document.getElementById('man_batch_id');
+    let matchingBatchCount = 0;
+    Array.from(batchSelect.options).forEach(function (option) {
+      if (option.value === '') return;
+      const matches =
+        option.dataset.primerId === String(data.primer_id) &&
+        option.dataset.productId === String(data.product_id) &&
+        option.dataset.grade.toLowerCase() === String(data.grade).toLowerCase();
+      option.hidden = !matches;
+      option.disabled = !matches;
+      if (matches) matchingBatchCount++;
+    });
+    batchSelect.value = '';
+    document.getElementById('man_batch_info').textContent = matchingBatchCount > 0
+      ? 'Batch dibatasi ke Primer, produk, dan grade pada kontrak.'
+      : 'Tidak ada batch tersedia untuk Primer, produk, dan grade kontrak ini.';
     openDtModal('modalManualAssign');
   }
 
