@@ -42,7 +42,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 INNER JOIN demand_allocations da ON qi.allocation_id = da.id
                 INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
                 INNER JOIN contracts c ON dt.contract_id = c.id
-                WHERE qi.id = :qid AND c.buyer_id = :bid
+                WHERE qi.id = :qid
+                  AND c.buyer_id = :bid
+                  AND qi.stage = 'BUYER_FINAL_BAST'
                 FOR UPDATE
             ");
             $stmt->execute([':qid' => $qcId, ':bid' => $buyerId]);
@@ -59,8 +61,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 UPDATE qc_bast_records
                 SET buyer_confirmed_at = NOW(), buyer_confirmed_by = :uid
                 WHERE id = :qid
+                  AND stage = 'BUYER_FINAL_BAST'
+                  AND buyer_confirmed_at IS NULL
             ");
             $updQc->execute([':qid' => $qcId, ':uid' => (int) $currentUser['id']]);
+            if ($updQc->rowCount() !== 1) {
+                throw new RuntimeException('BAST final tidak dapat dikonfirmasi.');
+            }
 
             // Cek apakah seluruh tiket pada kontrak ini sudah COMPLETED dan semua BAST terkonfirmasi
             $openTicketsStmt = $db->prepare("
@@ -287,7 +294,6 @@ require_once dirname(__DIR__) . '/includes/header.php';
                 <th>No. BAST</th>
                 <th>Pemasok</th>
                 <th>Volume Lolos QC</th>
-                <th>Grade Terverifikasi</th>
                 <th>Status Konfirmasi</th>
               </tr>
             </thead>
@@ -300,15 +306,16 @@ require_once dirname(__DIR__) . '/includes/header.php';
                   </td>
                   <td><?= e($bs['primer_name']) ?></td>
                   <td>
-                    <strong style="color: var(--success-text);"><?= number_format((float) $bs['accepted_qty'], 2, ',', '.') ?> <?= e($bs['unit']) ?></strong>
-                    <?php if (!empty($bs['qc_photo_file'])): ?>
-                      <br><a href="<?= e(BASE_URL . '/' . $bs['qc_photo_file']) ?>" target="_blank" rel="noopener">Lihat Bukti QC</a>
+                    <strong style="color: var(--success-text);"><?= number_format((float) $bs['accepted_net_qty'], 2, ',', '.') ?> <?= e($bs['unit']) ?></strong>
+                    <?php if (!empty($bs['proof_photo']) && $bs['proof_photo'] !== '-'): ?>
+                      <br><a href="<?= e(BASE_URL . '/' . $bs['proof_photo']) ?>" target="_blank" rel="noopener">Lihat Bukti QC</a>
                     <?php endif; ?>
                   </td>
-                  <td><?= e($bs['grade_verified']) ?></td>
                   <td>
                     <?php if (!empty($bs['buyer_confirmed_at'])): ?>
                       <span class="badge badge-success">DITERIMA & DIKONFIRMASI</span>
+                    <?php elseif ($bs['stage'] !== 'BUYER_FINAL_BAST'): ?>
+                      <span class="badge badge-info">Tidak memerlukan konfirmasi Buyer</span>
                     <?php else: ?>
                       <form method="POST" action="">
                         <?= csrfField() ?>
