@@ -120,7 +120,7 @@ try {
                 UPDATE settlement_ledgers sl
                 INNER JOIN demand_allocations da ON sl.allocation_id = da.id
                 INNER JOIN demand_tickets dt ON da.ticket_id = dt.id
-                SET sl.disbursement_status = 'TRANSFERRED'
+                SET sl.disbursement_status = 'ALLOCATED'
                 WHERE dt.contract_id = :cid
                   AND sl.recipient_type IN ('SEKUNDER_FEE', 'KOPERASI_RESERVE')
                   AND sl.disbursement_status = 'PENDING_TRANSFER'
