@@ -169,6 +169,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $flashSuccess = 'QC internal batch berhasil dicatat dengan status ' . $qcStatus . '.';
         }
     } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
         $flashError = $e->getMessage();
     }
 }

@@ -49,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $tStmt = $db->prepare("
                 SELECT
                     dt.*,
-                    c.primer_id,
+                    c.primer_id AS contract_primer_id,
                     c.sekunder_id,
                     c.product_id,
                     c.selected_grade,
@@ -66,7 +66,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $tStmt->execute([':tid' => $ticketId]);
             $ticket = $tStmt->fetch();
 
-            if (!$ticket || (int) $ticket['primer_id'] !== $primerId) {
+            if (
+                !$ticket
+                || (int) $ticket['primer_id'] !== $primerId
+                || (int) $ticket['primer_id'] !== (int) $ticket['contract_primer_id']
+            ) {
                 throw new RuntimeException('Tiket kontrak ini bukan ditujukan kepada koperasi Anda.');
             }
             if (($ticket['primer_type'] ?? '') !== 'PRIMER' || ($ticket['primer_verification_status'] ?? '') !== 'VERIFIED') {
@@ -176,7 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $insAlloc->execute([
                 ':lot' => $lotCode,
                 ':tid' => $ticketId,
-                ':pid' => $primerId,
+                ':pid' => (int) $ticket['primer_id'],
                 ':bid' => $linkedBatchId,
                 ':qty' => $claimQty,
             ]);
@@ -213,18 +217,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ],
                 'Klaim kuota mandiri oleh Koperasi Primer pada bursa tiket permintaan.'
             );
-
-            $db->prepare("
-                INSERT INTO contract_primers (contract_id, primer_id, allocated_qty, status)
-                VALUES (:cid, :pid, :qty, 'APPROVED')
-                ON DUPLICATE KEY UPDATE
-                    allocated_qty = allocated_qty + VALUES(allocated_qty),
-                    status = 'APPROVED'
-            ")->execute([
-                ':cid' => (int) $ticket['contract_id'],
-                ':pid' => $primerId,
-                ':qty' => $claimQty,
-            ]);
 
             $db->commit();
             $flashSuccess = 'Klaim kuota berhasil dicatat dengan kode lot ' . $lotCode . '. Menunggu persetujuan Koperasi Sekunder.';
